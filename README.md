@@ -64,3 +64,9 @@ This will output the new access token as JSON:
 ```
 
 **Note:** The `--access-token` flag requires a config file path. It will not work with `--config ENV` or when omitting the config.
+
+## Request context
+
+`tap-myservice --request-context --config config.json` prints a single JSON object with `version` (currently `1`), `base_url`, `auth_headers`, `auth_params`, `default_headers`, and `expires_in` (a Unix timestamp or `null`). This output contains live credentials; do not log it or include it in a report. If OAuth credentials need refreshing, the last config file must be writable. Errors return a JSON object with an `error` field instead.
+
+The SDK uses the tap package's single identifiable REST client class, without running discovery. Set `request_context_stream_class` if there is no unambiguous REST client. Taps with a different HTTP implementation can override `get_request_context`. Request-specific signing cannot be represented with fixed headers or parameters; authenticators that sign each request should set `supports_request_context = False`.

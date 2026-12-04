@@ -116,7 +116,10 @@ class RESTStream(Stream, Generic[_TToken], metaclass=abc.ABCMeta):
         Returns:
             A URL, optionally targeted to a specific partition or context.
         """
-        url = "".join([self.url_base, self.path or ""])
+        return self._interpolate_url("".join([self.url_base, self.path or ""]), context)
+
+    def _interpolate_url(self, url: str, context: dict | None = None) -> str:
+        """Expand URL placeholders from config and optional partition context."""
         vals = copy.copy(dict(self.config))
         vals.update(context or {})
         for k, v in vals.items():

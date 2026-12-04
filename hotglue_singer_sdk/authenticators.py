@@ -62,7 +62,14 @@ class SingletonMeta(type):
 
 
 class APIAuthenticatorBase:
-    """Base class for offloading API auth."""
+    """Base class for offloading API auth.
+
+    Attributes:
+        supports_request_context: Set to false when auth must be computed separately
+            for each request, such as when signing its URL or body.
+    """
+
+    supports_request_context = True
 
     def __init__(self, stream: RESTStreamBase) -> None:
         """Init authenticator.
@@ -524,8 +531,6 @@ class OAuthAuthenticator(APIAuthenticatorBase):
         self._tap._config["access_token"] = token_json["access_token"]
         self._tap._config["expires_in"] = self.expires_in
         if token_json.get("refresh_token"):
-            # Log the refresh_token
-            self._tap.logger.info(f"Latest refresh token: {token_json.get('refresh_token')}")
             self._tap._config["refresh_token"] = token_json["refresh_token"]
 
         # Write the updated config back to the file (only when config was loaded from a path)
