@@ -320,21 +320,9 @@ class TargetHotglue(Target):
                     continue
                 
                 if value_type == "list":
-                    if not isinstance(record.get(field), list) or not record.get(field):
-                        continue
-                    if field not in resolved_list_indexes:
-                        record[field] = list(record[field])
-
-                    for index, external_id in enumerate(record[field]):
-                        if index in resolved_list_indexes[field]:
-                            continue
-
-                        resolved_id = self._resolve_relation_external_id(
-                            object_name, external_id
-                        )
-                        if resolved_id != external_id:
-                            record[field][index] = resolved_id
-                            resolved_list_indexes[field].add(index)
+                    self._resolve_list_relation_field(
+                        record, field, object_name, resolved_list_indexes
+                    )
                 else:
                     if isinstance(record.get(field), list) or field in resolved_fields:
                         continue
@@ -347,6 +335,23 @@ class TargetHotglue(Target):
                         resolved_fields.add(field)
 
         return record
+
+    def _resolve_list_relation_field(
+        self, record, field, object_name, resolved_list_indexes
+    ):
+        if not isinstance(record.get(field), list) or not record.get(field):
+            return
+        if field not in resolved_list_indexes:
+            record[field] = list(record[field])
+
+        for index, external_id in enumerate(record[field]):
+            if index in resolved_list_indexes[field]:
+                continue
+
+            resolved_id = self._resolve_relation_external_id(object_name, external_id)
+            if resolved_id != external_id:
+                record[field][index] = resolved_id
+                resolved_list_indexes[field].add(index)
 
     def _process_state_message(self, message_dict: dict) -> None:
         """Process a state message. drain sinks if needed."""
