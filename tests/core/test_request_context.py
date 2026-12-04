@@ -160,6 +160,27 @@ def test_request_context_reuses_rotated_token_from_last_config(tmp_path, request
     assert common.read_text() == '{}'
 
 
+def test_request_context_rejects_oauth_token_env_override(tmp_path, monkeypatch, requests_mock):
+    """Reject an environment refresh token before spending it at the provider."""
+    monkeypatch.setattr(ContextTap, 'config_jsonschema', {
+        'type': 'object', 'properties': {'refresh_token': {'type': 'string'}},
+    })
+    monkeypatch.setenv('CONTEXT_TAP_REFRESH_TOKEN', 'env-token')
+    config = tmp_path / 'config.json'
+    config.write_text('{"refresh_token": "file-token"}')
+    requests_mock.post('https://auth.example.test/token', json={
+        'access_token': 'new', 'refresh_token': 'rotated', 'expires_in': 900,
+    })
+
+    result = CliRunner().invoke(ContextTap.cli, [
+        '--request-context', '--config', str(config), '--config', 'ENV',
+    ])
+
+    assert result.exit_code == 0
+    assert json.loads(result.output) == {'error': 'Set OAuth token fields in the config file, not ENV'}
+    assert requests_mock.call_count == 0
+
+
 def test_cli_support_and_safe_errors(tmp_path, requests_mock):
     """Advertise the capability and keep sensitive details out of CLI errors."""
     runner = CliRunner()

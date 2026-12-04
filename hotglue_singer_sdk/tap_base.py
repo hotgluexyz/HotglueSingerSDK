@@ -335,7 +335,11 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
             }
         else:
             try:
-                tap = cls(config=config_files, parse_env_config="ENV" in config)
+                parse_env_config = "ENV" in config
+                if parse_env_config and {"access_token", "refresh_token", "expires_in"}.intersection(cls._env_var_config):
+                    click.echo(json.dumps({"error": "Set OAuth token fields in the config file, not ENV"}))
+                    return
+                tap = cls(config=config_files, parse_env_config=parse_env_config)
                 # Rotated tokens must win when the CLI reloads the config files.
                 tap.config_file = config_files[-1]
                 click.echo(json.dumps(tap.get_request_context()))
