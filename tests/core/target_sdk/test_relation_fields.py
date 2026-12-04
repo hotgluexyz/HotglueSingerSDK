@@ -213,6 +213,83 @@ def test_multiple_relation_types_use_existing_order_as_fallbacks():
     assert resolved["who_id"] == "remote-lead-1"
 
 
+def test_first_scalar_relation_resolution_wins():
+    target = _target()
+    calls = []
+
+    def resolve_relation(object_name, external_id):
+        calls.append((object_name, external_id))
+        return f"remote-{object_name.lower()}"
+
+    target._resolve_relation_external_id = resolve_relation
+
+    resolved = target.get_record_id(
+        "Tasks",
+        {"who_id": "person-1"},
+        [
+            {"field": "who_id", "objectName": "Contacts"},
+            {"field": "who_id", "objectName": "Leads"},
+        ],
+    )
+
+    assert resolved["who_id"] == "remote-contacts"
+    assert calls == [("Contacts", "person-1")]
+
+
+def test_list_values_skip_scalar_mappings_and_resolve_independently():
+    target = _target()
+    calls = []
+
+    def resolve_relation(object_name, external_id):
+        calls.append((object_name, external_id))
+        remote_ids = {
+            ("Contacts", "contact-1"): "remote-contact-1",
+            ("Leads", "contact-2"): "remote-lead-2",
+        }
+        return remote_ids.get((object_name, external_id), external_id)
+
+    target._resolve_relation_external_id = resolve_relation
+
+    resolved = target.get_record_id(
+        "Tasks",
+        {"contact_ids": ["contact-1", "contact-2"]},
+        [
+            {"field": "contact_ids", "objectName": "Contacts", "valueType": "list"},
+            {"field": "contact_ids", "objectName": "Companies"},
+            {"field": "contact_ids", "objectName": "Leads", "valueType": "list"},
+        ],
+    )
+
+    assert resolved["contact_ids"] == ["remote-contact-1", "remote-lead-2"]
+    assert calls == [
+        ("Contacts", "contact-1"),
+        ("Contacts", "contact-2"),
+        ("Leads", "contact-2"),
+    ]
+
+
+def test_scalar_mapping_does_not_pass_list_to_snapshot_resolver():
+    target = _target()
+    target.read_snapshot = lambda object_name: pd.DataFrame(
+        [
+            {"InputId": "contact-1", "RemoteId": "remote-contact-1"},
+            {"InputId": "contact-2", "RemoteId": "remote-contact-2"},
+            {"InputId": "contact-3", "RemoteId": "remote-contact-3"},
+        ]
+    )
+
+    resolved = target.get_record_id(
+        "Tasks",
+        {"contact_ids": ["contact-1", "contact-2"]},
+        [
+            {"field": "contact_ids", "objectName": "Contacts", "valueType": "list"},
+            {"field": "contact_ids", "objectName": "Companies"},
+        ],
+    )
+
+    assert resolved["contact_ids"] == ["remote-contact-1", "remote-contact-2"]
+
+
 def test_missing_or_invalid_configuration_keeps_hardcoded_behavior():
     hardcoded_relation = {"field": "company_id", "objectName": "Companies"}
     target = _target(

@@ -301,6 +301,8 @@ class TargetHotglue(Target):
                     record[self.GLOBAL_PRIMARY_KEY] = external_id["RemoteId"].iloc[0]
 
         if isinstance(relation_fields, list):
+            resolved_fields = set()
+            resolved_list_indexes = defaultdict(set)
             for relation in relation_fields:
 
                 if not isinstance(relation, dict):
@@ -320,12 +322,29 @@ class TargetHotglue(Target):
                 if value_type == "list":
                     if not isinstance(record.get(field), list) or not record.get(field):
                         continue
-                    resolved_ids = []
-                    for val in record.get(field):
-                        resolved_ids.append(self._resolve_relation_external_id(object_name, val))
-                    record[field] = resolved_ids
+                    if field not in resolved_list_indexes:
+                        record[field] = list(record[field])
+
+                    for index, external_id in enumerate(record[field]):
+                        if index in resolved_list_indexes[field]:
+                            continue
+
+                        resolved_id = self._resolve_relation_external_id(
+                            object_name, external_id
+                        )
+                        if resolved_id != external_id:
+                            record[field][index] = resolved_id
+                            resolved_list_indexes[field].add(index)
                 else:
-                    record[field] = self._resolve_relation_external_id(object_name, record.get(field))
+                    if isinstance(record.get(field), list) or field in resolved_fields:
+                        continue
+
+                    resolved_id = self._resolve_relation_external_id(
+                        object_name, record[field]
+                    )
+                    if resolved_id != record[field]:
+                        record[field] = resolved_id
+                        resolved_fields.add(field)
 
         return record
 
