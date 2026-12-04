@@ -336,6 +336,8 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
         else:
             try:
                 tap = cls(config=config_files, parse_env_config="ENV" in config)
+                # Rotated tokens must win when the CLI reloads the config files.
+                tap.config_file = config_files[-1]
                 click.echo(json.dumps(tap.get_request_context()))
                 return
             except Exception:

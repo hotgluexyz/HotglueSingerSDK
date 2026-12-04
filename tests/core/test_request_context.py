@@ -136,6 +136,30 @@ def test_oauth_reuses_or_refreshes_once(tmp_path, requests_mock, expired):
         assert saved == config
 
 
+def test_request_context_reuses_rotated_token_from_last_config(tmp_path, requests_mock):
+    """Persist rotated credentials where the next CLI invocation loads them."""
+    common = tmp_path / 'common.json'
+    common.write_text('{}')
+    credentials = tmp_path / 'credentials.json'
+    credentials.write_text(json.dumps({
+        'access_token': 'old', 'refresh_token': 'previous', 'expires_in': 1,
+    }))
+    requests_mock.post('https://auth.example.test/token', [
+        {'json': {'access_token': 'new', 'refresh_token': 'rotated', 'expires_in': 900}},
+        {'status_code': 400},
+    ])
+
+    args = ['--request-context', '--config', str(common), '--config', str(credentials)]
+    for _ in range(2):
+        result = CliRunner().invoke(ContextTap.cli, args)
+        assert result.exit_code == 0, result.exception
+        assert json.loads(result.output)['auth_headers'] == {'Authorization': 'Bearer new'}
+
+    assert requests_mock.call_count == 1
+    assert json.loads(credentials.read_text())['refresh_token'] == 'rotated'
+    assert common.read_text() == '{}'
+
+
 def test_cli_support_and_safe_errors(tmp_path, requests_mock):
     """Advertise the capability and keep sensitive details out of CLI errors."""
     runner = CliRunner()
