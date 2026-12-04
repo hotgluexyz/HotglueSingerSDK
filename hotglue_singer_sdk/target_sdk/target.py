@@ -225,6 +225,69 @@ class TargetHotglue(Target):
 
         return ref_external_id
 
+    def get_relation_fields(self, sink: Sink) -> List[dict]:
+        """Return hardcoded and configured relation mappings for a sink.
+
+        Configured mappings are keyed by sink name. A fallback or passthrough sink can
+        instead use its stream name. Hardcoded mappings take precedence when multiple
+        mappings resolve the same source field, matching their existing order.
+        """
+        hardcoded_fields = getattr(sink, "relation_fields", [])
+        if not isinstance(hardcoded_fields, list):
+            hardcoded_fields = []
+
+        configured_fields = self.config.get("relation_fields", {})
+        if not isinstance(configured_fields, dict):
+            return hardcoded_fields
+
+        configured_matches = []
+        sink_names = [sink.name]
+        if sink.stream_name.lower() != sink.name.lower():
+            sink_names.append(sink.stream_name)
+
+        for sink_name in sink_names:
+            for configured_name, fields in configured_fields.items():
+                if (
+                    isinstance(configured_name, str)
+                    and configured_name.lower() == sink_name.lower()
+                    and isinstance(fields, list)
+                ):
+                    configured_matches.extend(fields)
+
+        existing_mappings = {
+            self._relation_mapping_key(relation)
+            for relation in hardcoded_fields
+            if self._relation_mapping_key(relation) is not None
+        }
+        relation_fields = list(hardcoded_fields)
+        for relation in configured_matches:
+            relation_key = self._relation_mapping_key(relation)
+            if relation_key is not None and relation_key not in existing_mappings:
+                relation_fields.append(relation)
+                existing_mappings.add(relation_key)
+
+        return relation_fields
+
+    @staticmethod
+    def _relation_mapping_key(relation):
+        """Return a comparable key for a valid relation mapping."""
+        if not isinstance(relation, dict):
+            return None
+
+        field = relation.get("field")
+        object_name = relation.get("objectName")
+        value_type = relation.get("valueType")
+        if (
+            not isinstance(field, str)
+            or not field
+            or not isinstance(object_name, str)
+            or not object_name
+            or not isinstance(value_type, (str, type(None)))
+        ):
+            return None
+
+        return field, object_name, value_type == "list"
+
     def get_record_id(self, sink_name, record, relation_fields=None):
         external_id = record.get(self.EXTERNAL_ID_KEY)
         if external_id and not record.get(self.GLOBAL_PRIMARY_KEY):
@@ -374,7 +437,11 @@ class TargetHotglue(Target):
             if not validation_success:
                 continue
 
-            transformed_record = self.get_record_id(sink.name, transformed_record, sink.relation_fields if hasattr(sink, 'relation_fields') else None)
+            transformed_record = self.get_record_id(
+                sink.name,
+                transformed_record,
+                self.get_relation_fields(sink),
+            )
 
 
 
@@ -620,4 +687,3 @@ class TargetHotglue(Target):
             
             # Re-raise the exception to maintain original behavior
             raise
-
