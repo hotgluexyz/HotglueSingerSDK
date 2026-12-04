@@ -3,6 +3,7 @@
 import json
 import sys
 import time
+from abc import abstractmethod
 from functools import cached_property
 from types import ModuleType
 
@@ -169,3 +170,29 @@ def test_ambiguous_roots_require_explicit_stream(tmp_path, tap_package, monkeypa
     monkeypatch.setattr(ContextTap, 'request_context_stream_class', ContextStream)
     context, _ = run_context(tmp_path, {'mode': 'bearer'})
     assert context['base_url'] == 'https://api.example.test/v1/'
+
+
+def test_request_context_resolves_concrete_client_base_url(tmp_path, tap_package):
+    """Skip abstract clients and resolve the base URL without the stream path."""
+    class AbstractClient(RESTStream):
+        """Shared client that requires concrete streams to supply a path."""
+
+        url_base = 'https://{tenant}.example.test/{workspace}/'
+
+        @property
+        @abstractmethod
+        def path(self):
+            """Return the endpoint path for the concrete stream."""
+
+    class ConcreteClient(AbstractClient):
+        """Stream implementing the abstract client contract."""
+
+        path = 'records'
+
+    del tap_package.ContextStream, tap_package.ChildStream
+    for cls in (AbstractClient, ConcreteClient):
+        cls.__module__ = tap_package.__name__
+        setattr(tap_package, cls.__name__, cls)
+
+    context, _ = run_context(tmp_path, {'tenant': 'acme', 'workspace': 'a/b'})
+    assert context['base_url'] == 'https://acme.example.test/a%2Fb/'

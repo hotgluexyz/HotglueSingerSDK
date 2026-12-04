@@ -252,7 +252,7 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
             if isinstance(value, type)
             and issubclass(value, RESTStream)
             and belongs_to_tap(value.__module__)
-            and "url_base" not in value.__abstractmethods__
+            and not value.__abstractmethods__
         }
         roots = [
             stream for stream in candidates if not candidates.intersection(stream.__mro__[1:])
@@ -305,7 +305,7 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
                     raise ValueError("Refreshed token is not usable")
             expires_in = self.config.get("expires_in")
 
-        base_url = stream.url_base
+        base_url = stream._interpolate_url(stream.url_base)
         request = requests.Request("GET", base_url)
         if authenticator is not None:
             authenticator.authenticate_request(request)
