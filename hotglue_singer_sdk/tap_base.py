@@ -11,7 +11,6 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Type, Union, Set,
 
 import click
 import requests
-from singer import utils as singer_utils
 
 from hotglue_singer_sdk.authenticators import OAuthAuthenticator
 from hotglue_singer_sdk.cli import common_options
@@ -268,10 +267,7 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
         return stream
 
     def get_request_context(self) -> dict:
-        """Return credential-bearing HTTP context without discovering or syncing streams.
-
-        Refresh expired OAuth credentials locally and save them to the tap config file.
-        """
+        """Describe how to authenticate HTTP requests without refreshing tokens."""
         stream_class = self._resolve_request_context_stream_class()
         if stream_class is None:
             raise NotImplementedError("Set request_context_stream_class to enable request context")
@@ -288,30 +284,20 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
         if authenticator is not None and not authenticator.supports_request_context:
             raise NotImplementedError("Authenticator signs each request")
 
-        expires_in = None
-        if isinstance(authenticator, OAuthAuthenticator):
-            if self.config.get("access_token"):
-                authenticator.access_token = self.config["access_token"]
-                authenticator.expires_in = self.config.get("expires_in")
-                authenticator.last_refreshed = singer_utils.now()
-            if not authenticator.is_token_valid():
-                # Using the Hotglue token endpoint here could invoke this CLI again.
-                authenticator.update_access_token_locally()
-                # Some taps save the new expiry to config without updating the authenticator.
-                authenticator.access_token = self.config["access_token"]
-                authenticator.expires_in = self.config.get("expires_in")
-                authenticator.last_refreshed = singer_utils.now()
-                if not authenticator.is_token_valid():
-                    raise ValueError("Refreshed token is not usable")
-            expires_in = self.config.get("expires_in")
-
         base_url = stream._interpolate_url(stream.url_base)
         request = requests.Request("GET", base_url)
-        if authenticator is not None:
+        token_header = (
+            authenticator.request_context_token_header
+            if isinstance(authenticator, OAuthAuthenticator)
+            else None
+        )
+        if authenticator is not None and token_header is None:
             authenticator.authenticate_request(request)
         auth_header_names = {name.lower() for name in request.headers}
+        if token_header is not None:
+            auth_header_names.add(token_header[0].lower())
         return {
-            "version": 1,
+            "version": 2,
             "base_url": base_url,
             "auth_headers": dict(request.headers),
             "auth_params": dict(request.params),
@@ -320,7 +306,11 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
                 for name, value in stream.http_headers.items()
                 if name.lower() not in auth_header_names
             },
-            "expires_in": expires_in,
+            "oauth_token_header": (
+                {"name": token_header[0], "prefix": token_header[1]}
+                if token_header is not None
+                else None
+            ),
         }
 
     @classmethod
@@ -335,13 +325,7 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
             }
         else:
             try:
-                parse_env_config = "ENV" in config
-                if parse_env_config and {"access_token", "refresh_token", "expires_in"}.intersection(cls._env_var_config):
-                    click.echo(json.dumps({"error": "Set OAuth token fields in the config file, not ENV"}))
-                    return
-                tap = cls(config=config_files, parse_env_config=parse_env_config)
-                # Rotated tokens must win when the CLI reloads the config files.
-                tap.config_file = config_files[-1]
+                tap = cls(config=config_files, parse_env_config="ENV" in config)
                 click.echo(json.dumps(tap.get_request_context()))
                 return
             except Exception:
@@ -859,7 +843,7 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
         @click.option(
             "--request-context",
             is_flag=True,
-            help="Print the API base URL and authentication. Output contains credentials.",
+            help="Print the API base URL and authentication instructions. Output may contain static credentials.",
         )
         @click.option(
             "--selected-filters",

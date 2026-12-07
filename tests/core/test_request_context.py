@@ -2,7 +2,6 @@
 
 import json
 import sys
-import time
 from abc import abstractmethod
 from functools import cached_property
 from types import ModuleType
@@ -20,20 +19,21 @@ from hotglue_singer_sdk.authenticators import (
 
 
 class TestOAuth(OAuthAuthenticator):
-    """OAuth authenticator for a provider that rotates refresh tokens."""
+    """OAuth authenticator whose live auth must not be used for a template."""
 
     __test__ = False
 
     @property
-    def oauth_request_body(self):
-        """Build the test provider's refresh grant from the saved token."""
-        return {'grant_type': 'refresh_token', 'refresh_token': self.config['refresh_token']}
+    def auth_headers(self):
+        """Fail instead of loading live auth during context export."""
+        pytest.fail('request context must not load live OAuth headers')
 
-    def update_access_token_locally(self):
-        """Persist the refresh without updating the authenticator, as some taps do."""
-        state = self.access_token, self.expires_in, self.last_refreshed
-        super().update_access_token_locally()
-        self.access_token, self.expires_in, self.last_refreshed = state
+    @property
+    def request_context_token_header(self):
+        """Use a vendor header in custom mode and Bearer otherwise."""
+        if self.config.get('mode') == 'custom':
+            return 'X-Access-Token', ''
+        return super().request_context_token_header
 
 
 class ContextStream(RESTStream):
@@ -106,79 +106,36 @@ def run_context(tmp_path, config, tap=ContextTap):
     ('params', {}, {'Authorization': 'fixed'}),
 ])
 def test_request_context_static_auth(tmp_path, mode, headers, params):
-    """Keep static auth separate from default headers and report no expiry."""
+    """Keep static auth separate from default headers without a token slot."""
     context, _ = run_context(tmp_path, {'mode': mode, 'expires_in': 123})
     assert context == {
-        'version': 1,
+        'version': 2,
         'base_url': 'https://api.example.test/v1/',
         'auth_headers': headers,
         'auth_params': params,
         'default_headers': {'User-Agent': 'sample', **({} if headers else {'authorization': 'not-auth'})},
-        'expires_in': None,
+        'oauth_token_header': None,
     }
 
 
-@pytest.mark.parametrize('expired', [False, True])
-def test_oauth_reuses_or_refreshes_once(tmp_path, requests_mock, expired):
-    """Reuse valid credentials or refresh and persist rotated credentials once."""
-    config = {'access_token': 'old', 'refresh_token': 'previous', 'expires_in': int(time.time()) + (-300 if expired else 600)}
-    if expired:
-        requests_mock.post('https://auth.example.test/token', json={'access_token': 'new', 'refresh_token': 'rotated', 'expires_in': 900})
+@pytest.mark.parametrize(('mode', 'name', 'prefix'), [
+    ('oauth', 'Authorization', 'Bearer '),
+    ('custom', 'X-Access-Token', ''),
+])
+def test_oauth_exports_only_a_token_slot(tmp_path, requests_mock, mode, name, prefix):
+    """Describe OAuth headers without fetching or exposing expired credentials."""
+    config = {'mode': mode, 'access_token': 'old', 'refresh_token': 'previous', 'expires_in': 1}
     context, saved = run_context(tmp_path, config)
-    assert requests_mock.call_count == int(expired)
-    assert context['auth_headers'] == {'Authorization': 'Bearer new' if expired else 'Bearer old'}
-    assert context['expires_in'] == saved['expires_in']
-    if expired:
-        assert requests_mock.last_request.text == 'grant_type=refresh_token&refresh_token=previous'
-        assert saved['refresh_token'] == 'rotated'
-        assert saved['expires_in'] > time.time() + 800
-    else:
-        assert saved == config
-
-
-def test_request_context_reuses_rotated_token_from_last_config(tmp_path, requests_mock):
-    """Persist rotated credentials where the next CLI invocation loads them."""
-    common = tmp_path / 'common.json'
-    common.write_text('{}')
-    credentials = tmp_path / 'credentials.json'
-    credentials.write_text(json.dumps({
-        'access_token': 'old', 'refresh_token': 'previous', 'expires_in': 1,
-    }))
-    requests_mock.post('https://auth.example.test/token', [
-        {'json': {'access_token': 'new', 'refresh_token': 'rotated', 'expires_in': 900}},
-        {'status_code': 400},
-    ])
-
-    args = ['--request-context', '--config', str(common), '--config', str(credentials)]
-    for _ in range(2):
-        result = CliRunner().invoke(ContextTap.cli, args)
-        assert result.exit_code == 0, result.exception
-        assert json.loads(result.output)['auth_headers'] == {'Authorization': 'Bearer new'}
-
-    assert requests_mock.call_count == 1
-    assert json.loads(credentials.read_text())['refresh_token'] == 'rotated'
-    assert common.read_text() == '{}'
-
-
-def test_request_context_rejects_oauth_token_env_override(tmp_path, monkeypatch, requests_mock):
-    """Reject an environment refresh token before spending it at the provider."""
-    monkeypatch.setattr(ContextTap, 'config_jsonschema', {
-        'type': 'object', 'properties': {'refresh_token': {'type': 'string'}},
-    })
-    monkeypatch.setenv('CONTEXT_TAP_REFRESH_TOKEN', 'env-token')
-    config = tmp_path / 'config.json'
-    config.write_text('{"refresh_token": "file-token"}')
-    requests_mock.post('https://auth.example.test/token', json={
-        'access_token': 'new', 'refresh_token': 'rotated', 'expires_in': 900,
-    })
-
-    result = CliRunner().invoke(ContextTap.cli, [
-        '--request-context', '--config', str(config), '--config', 'ENV',
-    ])
-
-    assert result.exit_code == 0
-    assert json.loads(result.output) == {'error': 'Set OAuth token fields in the config file, not ENV'}
     assert requests_mock.call_count == 0
+    assert saved == config
+    assert context == {
+        'version': 2,
+        'base_url': 'https://api.example.test/v1/',
+        'auth_headers': {},
+        'auth_params': {},
+        'default_headers': {'User-Agent': 'sample', **({} if mode == 'oauth' else {'authorization': 'not-auth'})},
+        'oauth_token_header': {'name': name, 'prefix': prefix},
+    }
 
 
 def test_cli_support_and_safe_errors(tmp_path, requests_mock):
@@ -193,10 +150,6 @@ def test_cli_support_and_safe_errors(tmp_path, requests_mock):
     context, _ = run_context(tmp_path, {'mode': 'signing'})
     assert set(context) == {'error'}
     assert requests_mock.call_count == 0
-    requests_mock.post('https://auth.example.test/token', status_code=400, text='private-upstream-message')
-    context, _ = run_context(tmp_path, {'refresh_token': 'fake'})
-    assert set(context) == {'error'}
-    assert 'private-upstream-message' not in context['error']
 
 
 def test_ambiguous_roots_require_explicit_stream(tmp_path, tap_package, monkeypatch):

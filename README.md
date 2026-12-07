@@ -67,6 +67,8 @@ This will output the new access token as JSON:
 
 ## Request context
 
-`tap-myservice --request-context --config config.json` prints a single JSON object with `version` (currently `1`), `base_url`, `auth_headers`, `auth_params`, `default_headers`, and `expires_in` (a Unix timestamp or `null`). This output contains live credentials; do not log it or include it in a report. If OAuth credentials need refreshing, the last config file must be writable. Errors return a JSON object with an `error` field instead.
+`tap-myservice --request-context --config config.json` prints a JSON object with `version` (`2`), `base_url`, `auth_headers`, `auth_params`, `default_headers`, and `oauth_token_header`. Static auth can include live credentials, so do not log this output. Errors return a JSON object with an `error` field instead.
+
+For refreshable OAuth, `oauth_token_header` describes the header as `{"name": "Authorization", "prefix": "Bearer "}`. The caller supplies the current token and prepends the prefix. Request context neither refreshes OAuth credentials nor writes the config; use `--access-token` for refresh. OAuth authenticators that use a custom header should override `request_context_token_header`. For static auth, `oauth_token_header` is `null`.
 
 The SDK uses the tap package's single identifiable REST client class, without running discovery. Set `request_context_stream_class` if there is no unambiguous REST client. Taps with a different HTTP implementation can override `get_request_context`. Request-specific signing cannot be represented with fixed headers or parameters; authenticators that sign each request should set `supports_request_context = False`.

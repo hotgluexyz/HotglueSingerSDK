@@ -339,6 +339,15 @@ class OAuthAuthenticator(APIAuthenticatorBase):
         self._tap = stream._tap
 
     @property
+    def request_context_token_header(self) -> tuple[str, str] | None:
+        """Return the token header name and prefix without reading or refreshing a token.
+
+        Override for custom OAuth headers. Return None for static credentials
+        only if authenticating the request in that mode cannot refresh a token.
+        """
+        return "Authorization", "Bearer "
+
+    @property
     def auth_headers(self) -> dict:
         """Return a dictionary of auth headers to be applied.
 
