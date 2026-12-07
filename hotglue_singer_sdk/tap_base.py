@@ -297,7 +297,6 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
         if token_header is not None:
             auth_header_names.add(token_header[0].lower())
         return {
-            "version": 2,
             "base_url": base_url,
             "auth_headers": dict(request.headers),
             "auth_params": dict(request.params),

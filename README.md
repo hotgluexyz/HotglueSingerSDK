@@ -67,7 +67,7 @@ This will output the new access token as JSON:
 
 ## Request context
 
-`tap-myservice --request-context --config config.json` prints a JSON object with `version` (`2`), `base_url`, `auth_headers`, `auth_params`, `default_headers`, and `oauth_token_header`. Static auth can include live credentials, so do not log this output. Errors return a JSON object with an `error` field instead.
+`tap-myservice --request-context --config config.json` prints a JSON object with `base_url`, `auth_headers`, `auth_params`, `default_headers`, and `oauth_token_header`. Static auth can include live credentials, so do not log this output. Errors return a JSON object with an `error` field instead.
 
 For refreshable OAuth, `oauth_token_header` describes the header as `{"name": "Authorization", "prefix": "Bearer "}`. The caller supplies the current token and prepends the prefix. Request context neither refreshes OAuth credentials nor writes the config; use `--access-token` for refresh. OAuth authenticators that use a custom header should override `request_context_token_header`. For static auth, `oauth_token_header` is `null`.
 

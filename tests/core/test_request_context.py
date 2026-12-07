@@ -109,7 +109,6 @@ def test_request_context_static_auth(tmp_path, mode, headers, params):
     """Keep static auth separate from default headers without a token slot."""
     context, _ = run_context(tmp_path, {'mode': mode, 'expires_in': 123})
     assert context == {
-        'version': 2,
         'base_url': 'https://api.example.test/v1/',
         'auth_headers': headers,
         'auth_params': params,
@@ -129,7 +128,6 @@ def test_oauth_exports_only_a_token_slot(tmp_path, requests_mock, mode, name, pr
     assert requests_mock.call_count == 0
     assert saved == config
     assert context == {
-        'version': 2,
         'base_url': 'https://api.example.test/v1/',
         'auth_headers': {},
         'auth_params': {},
