@@ -6,6 +6,52 @@ Taps and targets built on the SDK are automatically compliant with the
 [Singer Spec](https://hub.meltano.com/singer/spec), the
 de-facto open source standard for extract and load pipelines.
 
+## Target Relation Fields
+
+`TargetHotglue` targets can resolve relationship fields from the target
+configuration instead of requiring every sink to declare them in code. Add
+`relation_fields` to the target configuration, keyed by sink name:
+
+```json
+{
+  "relation_fields": {
+    "Activities": [
+      {
+        "field": "related_to",
+        "objectName": "Companies"
+      }
+    ]
+  }
+}
+```
+
+For each mapping, `field` is the record field containing the related object's
+external ID and `objectName` is the related sink's name. Before a record is
+sent, the SDK resolves that external ID using the target state and then its
+snapshot, replacing it with the destination record ID when found.
+
+Sink-defined `relation_fields` remain supported. The SDK applies those mappings
+first, then adds configured mappings. Exact duplicates are ignored. If mappings
+for the same field point to different objects, the first mapping that resolves
+an ID wins, so a successful sink-defined mapping takes precedence over a
+configured one.
+
+Use `"valueType": "list"` for a field that contains a list of external IDs:
+
+```json
+{
+  "relation_fields": {
+    "Deals": [
+      {
+        "field": "contact_ids",
+        "objectName": "Contacts",
+        "valueType": "list"
+      }
+    ]
+  }
+}
+```
+
 ## OAuth Access Token Support
 
 Taps can implement the `--access-token` CLI flag to refresh OAuth access tokens without running the tap directly.
