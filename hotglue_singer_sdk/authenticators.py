@@ -66,7 +66,7 @@ class APIAuthenticatorBase:
 
     Attributes:
         supports_request_context: Set to false when auth must be computed separately
-            for each request, such as when signing its URL or body.
+            for each request, such as when OAuth 1.0 signs the request URL.
     """
 
     supports_request_context = True

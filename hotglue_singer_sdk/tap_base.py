@@ -267,13 +267,23 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
         return stream
 
     def get_request_context(self) -> dict:
-        """Describe how to authenticate HTTP requests without refreshing tokens."""
+        """Export a reusable HTTP request template without refreshing tokens.
+
+        Read the base URL, headers, and authenticator from a stream built with
+        the tap's config, without running discovery. Apply static auth to an
+        unsent request to collect its headers and query parameters. For OAuth
+        that uses a refreshed token, return only the header name and prefix so
+        the caller can supply the token separately.
+        """
         stream_class = self._resolve_request_context_stream_class()
         if stream_class is None:
-            raise NotImplementedError("Set request_context_stream_class to enable request context")
+            raise NotImplementedError(
+                "Could not infer a stream class for request context. "
+                "Set request_context_stream_class on the tap."
+            )
 
         class RequestContextStream(stream_class):  # type: ignore[valid-type, misc]
-            """Prevent clients from fetching a schema during stream construction."""
+            """Shadow the stream's schema property, which can make an API call."""
 
             schema = {"type": "object", "properties": {}}
 
