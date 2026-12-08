@@ -228,14 +228,14 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
         """Whether the tap has a request context implementation or a REST client."""
         return (
             cls.get_request_context is not Tap.get_request_context
-            or cls._resolve_request_context_stream_class() is not None
+            or cls._resolve_request_context_stream_class()[0] is not None
         )
 
     @classmethod
-    def _resolve_request_context_stream_class(cls) -> type[RESTStream] | None:
-        """Use the explicit client or infer one unambiguous, SDK-managed client."""
+    def _resolve_request_context_stream_class(cls) -> tuple[type[RESTStream] | None, str | None]:
+        """Return the selected client or a safe message explaining why inference failed."""
         if cls.request_context_stream_class is not None:
-            return cls.request_context_stream_class
+            return cls.request_context_stream_class, None
 
         package = cls.__module__.split(".")[0]
 
@@ -256,15 +256,20 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
         roots = [
             stream for stream in candidates if not candidates.intersection(stream.__mro__[1:])
         ]
-        if len(roots) != 1:
-            return None
-        stream = roots[0]
-        if (
-            hasattr(stream, "get_session")
-            or stream.requests_session is not RESTStream.requests_session
-        ):
-            return None
-        return stream
+        if len(roots) > 1:
+            names = ", ".join(sorted(stream.__name__ for stream in roots))
+            return None, (
+                f"Found multiple REST clients for request context: {names}. "
+                "Set request_context_stream_class to the client the proxy should use."
+            )
+        if roots:
+            stream = roots[0]
+            if not hasattr(stream, "get_session") and stream.requests_session is RESTStream.requests_session:
+                return stream, None
+        return None, (
+            "Could not infer a REST client for request context. "
+            "Set request_context_stream_class if the tap has a compatible client."
+        )
 
     def get_request_context(self) -> dict:
         """Export a reusable HTTP request template without refreshing tokens.
@@ -275,12 +280,9 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
         that uses a refreshed token, return only the header name and prefix so
         the caller can supply the token separately.
         """
-        stream_class = self._resolve_request_context_stream_class()
+        stream_class, error = self._resolve_request_context_stream_class()
         if stream_class is None:
-            raise NotImplementedError(
-                "Could not infer a stream class for request context. "
-                "Set request_context_stream_class on the tap."
-            )
+            raise NotImplementedError(error)
 
         class RequestContextStream(stream_class):  # type: ignore[valid-type, misc]
             """Shadow the stream's schema property, which can make an API call."""
@@ -329,9 +331,8 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
         if not config_files:
             output = {"error": "A config file is required for --request-context"}
         elif not cls.supports_request_context():
-            output = {
-                "error": "Set request_context_stream_class on the tap to enable --request-context"
-            }
+            _, error = cls._resolve_request_context_stream_class()
+            output = {"error": error or "This tap does not support --request-context"}
         else:
             try:
                 tap = cls(config=config_files, parse_env_config="ENV" in config)
