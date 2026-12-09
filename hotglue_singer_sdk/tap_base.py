@@ -10,7 +10,9 @@ from pathlib import Path, PurePath
 from typing import Any, Callable, Dict, List, Optional, Tuple, Type, Union, Set, cast
 
 import click
+import requests
 
+from hotglue_singer_sdk.authenticators import OAuthAuthenticator
 from hotglue_singer_sdk.cli import common_options
 from hotglue_singer_sdk.exceptions import MaxRecordsLimitException
 from hotglue_singer_sdk.helpers import _state
@@ -27,7 +29,7 @@ from hotglue_singer_sdk.helpers.capabilities import (
 )
 from hotglue_singer_sdk.mapper import PluginMapper
 from hotglue_singer_sdk.plugin_base import PluginBase
-from hotglue_singer_sdk.streams import SQLStream, Stream
+from hotglue_singer_sdk.streams import RESTStream, SQLStream, Stream
 # this import is used by taps, we need to fix those before removing it
 from hotglue_etl_exceptions import InvalidCredentialsError # noqa: F401
 
@@ -47,6 +49,10 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
 
     The Tap class governs configuration, validation, and stream discovery for tap
     plugins.
+
+    Attributes:
+        request_context_stream_class: Explicit HTTP client for request context.
+            If unset, the SDK looks for a single eligible stream root.
     """
 
     # When True, the catalog is built at discover time, so `--about` skips discovery.
@@ -56,6 +62,8 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
     # Stream names for `--about` to report instead of running discovery. Lets a tap
     # with a dynamic catalog advertise known streams without credentials.
     static_stream_names: Optional[List[str]] = None
+
+    request_context_stream_class: type[RESTStream] | None = None
 
     # Constructor
 
@@ -211,7 +219,134 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
 
         if self.confirm_fetch_access_token_support():
             capabilities.append(PluginCapabilities.ALLOWS_FETCH_ACCESS_TOKEN)
+        if self.supports_request_context():
+            capabilities.append(PluginCapabilities.ALLOWS_REQUEST_CONTEXT)
         return capabilities
+
+    @classmethod
+    def supports_request_context(cls) -> bool:
+        """Whether the tap has a request context implementation or a REST client."""
+        return (
+            cls.get_request_context is not Tap.get_request_context
+            or cls._resolve_request_context_stream_class()[0] is not None
+        )
+
+    @classmethod
+    def _resolve_request_context_stream_class(cls) -> tuple[type[RESTStream] | None, str | None]:
+        """Return the selected client or a safe message explaining why inference failed."""
+        if cls.request_context_stream_class is not None:
+            return cls.request_context_stream_class, None
+
+        package = cls.__module__.split(".")[0]
+
+        def belongs_to_tap(module_name: str) -> bool:
+            """Check whether the module is in the tap's top-level package."""
+            return module_name == package or module_name.startswith(f"{package}.")
+
+        candidates = {
+            value
+            for name, module in tuple(sys.modules.items())
+            if module is not None and belongs_to_tap(name)
+            for value in tuple(vars(module).values())
+            if isinstance(value, type)
+            and issubclass(value, RESTStream)
+            and belongs_to_tap(value.__module__)
+            and not value.__abstractmethods__
+        }
+        roots = [
+            stream for stream in candidates if not candidates.intersection(stream.__mro__[1:])
+        ]
+        if len(roots) > 1:
+            names = ", ".join(sorted(stream.__name__ for stream in roots))
+            return None, (
+                f"Found multiple REST clients for request context: {names}. "
+                "Set request_context_stream_class to the client the proxy should use."
+            )
+        if roots:
+            stream = roots[0]
+            if not hasattr(stream, "get_session") and stream.requests_session is RESTStream.requests_session:
+                return stream, None
+        return None, (
+            "Could not infer a REST client for request context. "
+            "Set request_context_stream_class if the tap has a compatible client."
+        )
+
+    def get_request_context(self) -> dict:
+        """Export a reusable HTTP request template without refreshing tokens.
+
+        Read the base URL, headers, and authenticator from a stream built with
+        the tap's config, without running discovery. Apply static auth to an
+        unsent request to collect its headers and query parameters. For OAuth
+        that uses a refreshed token, return only the header name and prefix so
+        the caller can supply the token separately.
+        """
+        stream_class, error = self._resolve_request_context_stream_class()
+        if stream_class is None:
+            raise NotImplementedError(error)
+
+        class RequestContextStream(stream_class):  # type: ignore[valid-type, misc]
+            """Shadow the stream's schema property, which can make an API call."""
+
+            schema = {"type": "object", "properties": {}}
+
+        stream = RequestContextStream(
+            tap=self, name="request_context", schema=RequestContextStream.schema
+        )
+        authenticator = stream.authenticator
+        if authenticator is not None and not authenticator.supports_request_context:
+            raise NotImplementedError("Authenticator signs each request")
+
+        base_url = stream._interpolate_url(stream.url_base)
+        request = requests.Request("GET", base_url)
+        token_header = (
+            authenticator.request_context_token_header
+            if isinstance(authenticator, OAuthAuthenticator)
+            else None
+        )
+        if authenticator is not None and token_header is None:
+            authenticator.authenticate_request(request)
+        auth_header_names = {name.lower() for name in request.headers}
+        if token_header is not None:
+            auth_header_names.add(token_header[0].lower())
+        return {
+            "base_url": base_url,
+            "auth_headers": dict(request.headers),
+            "auth_params": dict(request.params),
+            "default_headers": {
+                name: value
+                for name, value in stream.http_headers.items()
+                if name.lower() not in auth_header_names
+            },
+            "oauth_token_header": (
+                {"name": token_header[0], "prefix": token_header[1]}
+                if token_header is not None
+                else None
+            ),
+        }
+
+    @classmethod
+    def _print_request_context(cls, config: tuple[str, ...]) -> None:
+        """Print request context or a JSON error that omits credential details."""
+        config_files = [Path(path) for path in config if path != "ENV"]
+        if not config_files:
+            output = {"error": "A config file is required for --request-context"}
+        elif not cls.supports_request_context():
+            _, error = cls._resolve_request_context_stream_class()
+            output = {
+                "error": error or "This tap does not support --request-context",
+                "error_code": "request_context_unsupported",
+            }
+        else:
+            try:
+                tap = cls(config=config_files, parse_env_config="ENV" in config)
+                click.echo(json.dumps(tap.get_request_context()))
+                return
+            except Exception:
+                # Config and upstream exceptions can contain credentials.
+                output = {
+                    "error": "Could not build request context; check configuration and authentication"
+                }
+        click.echo(json.dumps(output))
 
     @classmethod
     def _get_supported_stream_names(cls) -> List[str]:
@@ -719,6 +854,11 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
             is_flag=True,
         )
         @click.option(
+            "--request-context",
+            is_flag=True,
+            help="Print the API base URL and authentication instructions. Output may contain static credentials.",
+        )
+        @click.option(
             "--selected-filters",
             help="Selected filters file location.",
             type=click.Path(),
@@ -737,6 +877,7 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
             catalog: str = None,
             format: str = None,
             access_token: bool = False,
+            request_context: bool = False,
             get_available_filters: bool = False,
             selected_filters: str = None,
         ) -> None:
@@ -753,6 +894,7 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
                 catalog: Use a Singer catalog file with the tap.",
                 state: Use a bookmarks file for incremental replication.
                 access_token: Refresh the OAuth access token and update the config.
+                request_context: Print the API base URL and credential-bearing context.
 
             Raises:
                 FileNotFoundError: If the config file does not exist.
@@ -767,10 +909,9 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
                 cls.print_about(format=format)
                 return
 
-            validate_config: bool = True
-            if discover:
-                # Don't abort on validation failures
-                validate_config = False
+            if request_context and not access_token:
+                cls._print_request_context(config)
+                return
 
             parse_env_config = False
             config_files: List[PurePath] = []
@@ -794,7 +935,7 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
                 state=state,
                 catalog=catalog,
                 parse_env_config=parse_env_config,
-                validate_config=validate_config,
+                validate_config=not discover,
             )
 
             if selected_filters is not None:

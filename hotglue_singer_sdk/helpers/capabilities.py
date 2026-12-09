@@ -185,6 +185,9 @@ class PluginCapabilities(CapabilitiesEnum):
     # Supports updating the access token
     ALLOWS_FETCH_ACCESS_TOKEN = "allows-fetch-access-token"
 
+    #: Support exporting the API base URL and authentication via ``--request-context``.
+    ALLOWS_REQUEST_CONTEXT = "allows-request-context"
+
 
 class TapCapabilities(CapabilitiesEnum):
     """Tap-specific capabilities."""

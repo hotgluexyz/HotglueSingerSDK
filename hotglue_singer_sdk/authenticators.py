@@ -62,7 +62,14 @@ class SingletonMeta(type):
 
 
 class APIAuthenticatorBase:
-    """Base class for offloading API auth."""
+    """Base class for offloading API auth.
+
+    Attributes:
+        supports_request_context: Set to false when auth must be computed separately
+            for each request, such as when OAuth 1.0 signs the request URL.
+    """
+
+    supports_request_context = True
 
     def __init__(self, stream: RESTStreamBase) -> None:
         """Init authenticator.
@@ -330,6 +337,15 @@ class OAuthAuthenticator(APIAuthenticatorBase):
         self.expires_in: int | None = None
         self._config_file = config_file
         self._tap = stream._tap
+
+    @property
+    def request_context_token_header(self) -> tuple[str, str] | None:
+        """Return the token header name and prefix without reading or refreshing a token.
+
+        Override for custom OAuth headers. Return None for static credentials
+        only if authenticating the request in that mode cannot refresh a token.
+        """
+        return "Authorization", "Bearer "
 
     @property
     def auth_headers(self) -> dict:
