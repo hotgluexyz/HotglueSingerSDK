@@ -332,7 +332,10 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
             output = {"error": "A config file is required for --request-context"}
         elif not cls.supports_request_context():
             _, error = cls._resolve_request_context_stream_class()
-            output = {"error": error or "This tap does not support --request-context"}
+            output = {
+                "error": error or "This tap does not support --request-context",
+                "error_code": "request_context_unsupported",
+            }
         else:
             try:
                 tap = cls(config=config_files, parse_env_config="ENV" in config)

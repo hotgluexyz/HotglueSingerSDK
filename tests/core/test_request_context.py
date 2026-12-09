@@ -161,6 +161,7 @@ def test_ambiguous_roots_require_explicit_stream(tmp_path, tap_package, monkeypa
     tap_package.OtherStream = OtherStream
     assert not ContextTap.supports_request_context()
     context, _ = run_context(tmp_path, {'mode': 'bearer'})
+    assert context.pop('error_code') == 'request_context_unsupported'
     assert context == {'error': (
         'Found multiple REST clients for request context: ContextStream, OtherStream. '
         'Set request_context_stream_class to the client the proxy should use.'
@@ -175,6 +176,7 @@ def test_request_context_with_no_rest_client(tmp_path, tap_package):
     """Explain why inference failed when the tap has no REST client."""
     del tap_package.ContextStream, tap_package.ChildStream
     context, _ = run_context(tmp_path, {})
+    assert context.pop('error_code') == 'request_context_unsupported'
     assert context == {'error': (
         'Could not infer a REST client for request context. '
         'Set request_context_stream_class if the tap has a compatible client.'
