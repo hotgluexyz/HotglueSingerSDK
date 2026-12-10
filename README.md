@@ -52,6 +52,30 @@ Use `"valueType": "list"` for a field that contains a list of external IDs:
 }
 ```
 
+For nested fields, add an optional `path` containing a JSONPath expression that
+selects the object containing `field`. Use `[*]` to select each object in an array:
+
+```json
+{
+  "relation_fields": {
+    "receive_payment": [
+      {
+        "path": "$.AppliedToTxnAdd[*].SetCredit",
+        "field": "CreditTxnID",
+        "objectName": "credit_memo"
+      }
+    ]
+  }
+}
+```
+
+This replaces each matching `SetCredit.CreditTxnID` with the related credit memo's
+remote ID, using job state first and then snapshots. Supply `path` in the target
+configuration or in a sink-defined relation mapping. Without `path`, the SDK
+continues to resolve `field` at the record's top level. Nested fields also support
+`"valueType": "list"` when the field itself contains a list of external IDs.
+Missing or null parent objects are skipped, and unresolved IDs remain unchanged.
+
 ## OAuth Access Token Support
 
 Taps can implement the `--access-token` CLI flag to refresh OAuth access tokens without running the tap directly.
