@@ -212,7 +212,7 @@ class TargetHotglue(Target):
             for state in states:
                 sink_bookmarks = (state or {}).get("bookmarks", {}).get(object_name)
                 cur_record_state = next(
-                    (x for x in sink_bookmarks if x.get("externalId") == ref_external_id),
+                    (x for x in sink_bookmarks if x.get("externalId") == ref_external_id and x.get("success") is not False),
                     None
                 ) if sink_bookmarks else None
 
