@@ -202,16 +202,22 @@ class TargetHotglue(Target):
         return None
 
     def _resolve_relation_external_id(self, object_name, ref_external_id):
-        """Resolve one related external id via state bookmarks, then snapshot."""
+        """Resolve via the owning sink's state, target state, then snapshot."""
         if ref_external_id:
-            sink_bookmarks = (self._latest_state or {}).get("bookmarks", {}).get(object_name)
-            cur_record_state = next(
-                (x for x in sink_bookmarks if x.get("externalId") == ref_external_id),
-                None
-            ) if sink_bookmarks else None
+            sinks = [*self._sinks_active.values(), *reversed(self._sinks_to_clear)]
+            states = [sink.latest_state for sink in sinks if sink and sink.name == object_name]
+            target_state = self._latest_state or {}
+            states.append(target_state.get("target", target_state))
 
-            if cur_record_state and cur_record_state.get("id"):
-                return cur_record_state.get("id")
+            for state in states:
+                sink_bookmarks = (state or {}).get("bookmarks", {}).get(object_name)
+                cur_record_state = next(
+                    (x for x in sink_bookmarks if x.get("externalId") == ref_external_id and x.get("success") is not False),
+                    None
+                ) if sink_bookmarks else None
+
+                if cur_record_state and cur_record_state.get("id"):
+                    return cur_record_state.get("id")
 
         relation_snapshot_name = f"{object_name}_{flow_id}"
         relation_snapshot = self.read_snapshot(relation_snapshot_name)
