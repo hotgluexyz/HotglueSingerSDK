@@ -18,6 +18,7 @@ from hotglue_singer_sdk.cli import common_options
 from hotglue_singer_sdk.helpers._classproperty import classproperty
 from hotglue_singer_sdk.helpers._secrets import SecretString
 from hotglue_singer_sdk.helpers._util import read_json_file
+from hotglue_singer_sdk.helpers.jsonpath import extract_jsonpath
 
 from hotglue_singer_sdk.target_sdk.target_base import Target
 from hotglue_singer_sdk.target_sdk.sinks import ModelSink
@@ -277,16 +278,18 @@ class TargetHotglue(Target):
         field = relation.get("field")
         object_name = relation.get("objectName")
         value_type = relation.get("valueType")
+        path = relation.get("path")
         if (
             not isinstance(field, str)
             or not field
             or not isinstance(object_name, str)
             or not object_name
             or not isinstance(value_type, (str, type(None)))
+            or not isinstance(path, (str, type(None)))
         ):
             return None
 
-        return field, object_name, value_type == "list"
+        return field, object_name, value_type == "list", path or "$"
 
     def get_record_id(self, sink_name, record, relation_fields=None):
         external_id = record.get(self.EXTERNAL_ID_KEY)
@@ -312,46 +315,48 @@ class TargetHotglue(Target):
                 field = relation.get("field")
                 object_name = relation.get("objectName")
 
-                if (
-                    not field or
-                    not object_name or
-                    not record.get(field)
-                ):
+                if not field or not object_name:
                     continue
-                
-                if value_type == "list":
-                    self._resolve_list_relation_field(
-                        record, field, object_name, resolved_list_indexes
-                    )
-                else:
-                    if isinstance(record.get(field), list) or field in resolved_fields:
+
+                for parent in extract_jsonpath(relation.get("path") or "$", input=record):
+                    if not isinstance(parent, dict) or not parent.get(field):
                         continue
 
-                    resolved_id = self._resolve_relation_external_id(
-                        object_name, record[field]
-                    )
-                    if resolved_id != record[field]:
-                        record[field] = resolved_id
-                        resolved_fields.add(field)
+                    # Track the actual field so overlapping paths cannot resolve it twice.
+                    field_key = (id(parent), field)
+                    if value_type == "list":
+                        self._resolve_list_relation_field(
+                            parent, field, object_name, resolved_list_indexes[field_key]
+                        )
+                    else:
+                        if isinstance(parent.get(field), list) or field_key in resolved_fields:
+                            continue
+
+                        resolved_id = self._resolve_relation_external_id(
+                            object_name, parent[field]
+                        )
+                        if resolved_id != parent[field]:
+                            parent[field] = resolved_id
+                            resolved_fields.add(field_key)
 
         return record
 
     def _resolve_list_relation_field(
-        self, record, field, object_name, resolved_list_indexes
+        self, record, field, object_name, resolved_indexes
     ):
         if not isinstance(record.get(field), list) or not record.get(field):
             return
-        if field not in resolved_list_indexes:
+        if not resolved_indexes:
             record[field] = list(record[field])
 
         for index, external_id in enumerate(record[field]):
-            if index in resolved_list_indexes[field]:
+            if index in resolved_indexes:
                 continue
 
             resolved_id = self._resolve_relation_external_id(object_name, external_id)
             if resolved_id != external_id:
                 record[field][index] = resolved_id
-                resolved_list_indexes[field].add(index)
+                resolved_indexes.add(index)
 
     def _process_state_message(self, message_dict: dict) -> None:
         """Process a state message. drain sinks if needed."""
