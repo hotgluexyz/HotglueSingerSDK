@@ -466,10 +466,17 @@ class TargetHotglue(Target):
             if not validation_success:
                 continue
 
+            relation_fields = self.get_relation_fields(sink)
+            transformed_record = (
+                copy.deepcopy(transformed_record)
+                if any(isinstance(relation, dict) and relation.get("path") for relation in relation_fields)
+                else transformed_record
+            )
+
             transformed_record = self.get_record_id(
                 sink.name,
                 transformed_record,
-                self.get_relation_fields(sink),
+                relation_fields,
             )
 
 
