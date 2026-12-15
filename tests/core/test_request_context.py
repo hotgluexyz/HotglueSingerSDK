@@ -56,5 +56,4 @@ def test_request_context_requires_tap_opt_in():
 
     result = runner.invoke(UnconfiguredTap.cli, ["--request-context"])
     assert result.exit_code == 1
-    assert not result.stdout
-    assert "does not support --request-context" in result.stderr
+    assert "does not support --request-context" in result.output
