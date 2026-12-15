@@ -148,7 +148,8 @@ class HotglueBaseSink(Rest):
         return self.previous_state
 
     def init_state(self):
-        # on first run, initialize state with the previous job state if it exists
+        # on first run, initialize state with the previous job state if it exists.
+        # only load previous-job state for missing streams to avoid replacing current-job results.
         if self.previous_state is None:
             previous_state = self.get_previous_state()
             if previous_state:
