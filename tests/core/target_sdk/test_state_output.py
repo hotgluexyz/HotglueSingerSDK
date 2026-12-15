@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import List, Optional
 
+import pytest
+
 from hotglue_singer_sdk.target_sdk.target_base import Target, update_state
 from hotglue_singer_sdk.sinks import BatchSink
 
@@ -128,3 +130,37 @@ def test_drain_all_no_batch_sinks_emits_latest_state(monkeypatch):
 
     state = target.state_messages[-1]
     assert state == target._latest_state
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_drains_publish_state_and_retain_archived_results(monkeypatch, streaming):
+    monkeypatch.setenv("STREAMING_JOB", str(streaming))
+    target = DummyTarget()
+    if streaming:
+        target._latest_state["tap"] = {"cursor": "unchanged"}
+
+    first = target.add_sink("first", SIMPLE_SCHEMA)
+    second = target.add_sink("second", SIMPLE_SCHEMA)
+    first.latest_state = _state_for("first")
+    second.latest_state = _state_for("second", success=2)
+    # A sink can carry stale entries from another stream's previous state.
+    second.latest_state["bookmarks"]["first"] = [{"id": "stale"}]
+    second.latest_state["auth_error_response"] = {"message": "diagnostic"}
+
+    target.drain_one(first)
+    shared = target._latest_state["target"] if streaming else target._latest_state
+    assert shared["bookmarks"]["first"] == [{"id": 1, "success": True}]
+
+    target.get_sink("first", schema={"type": "object", "properties": {"id": {"type": "string"}}})
+    target.drain_all()
+    target.drain_all()
+
+    state = target.state_messages[-1]
+    shared = state["target"] if streaming else state
+    assert shared["bookmarks"]["first"] == [{"id": 1, "success": True}]
+    assert shared["summary"]["first"]["success"] == 1
+    assert shared["summary"]["second"]["success"] == 2
+    assert shared["auth_error_response"] == {"message": "diagnostic"}
+    assert state == target._latest_state
+    if streaming:
+        assert state["tap"] == {"cursor": "unchanged"}

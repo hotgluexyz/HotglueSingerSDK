@@ -125,6 +125,21 @@ class Target(PluginBase, SingerReader, metaclass=abc.ABCMeta):
         """
         self._max_parallelism = new_value
 
+    @property
+    def _target_state(self) -> dict:
+        """Return the shared target state, excluding the streaming tap state."""
+        return self._latest_state["target"] if self.streaming_job else self._latest_state
+
+    def _update_sink_state(self, sink: Sink) -> None:
+        """Publish a sink's cumulative results without duplicating prior drains."""
+        state = self._target_state
+        for section, value in (sink.latest_state or {}).items():
+            if section in ("bookmarks", "summary"):
+                if sink.name in value:
+                    state.setdefault(section, {})[sink.name] = value[sink.name]
+            else:
+                state[section] = value
+
     def get_sink(
         self,
         stream_name: str,
@@ -453,10 +468,6 @@ class Target(PluginBase, SingerReader, metaclass=abc.ABCMeta):
                           is called after the target instance has finished
                           listening to the stdin
         """
-        if self.streaming_job:
-            state = copy.deepcopy(self._latest_state) or { "tap": {}, "target": {} }
-        else:
-            state = copy.deepcopy(self._latest_state) or {}
         self._drain_all(self._sinks_to_clear, 1)
         if is_endofpipe:
             for sink in self._sinks_to_clear:
@@ -469,24 +480,7 @@ class Target(PluginBase, SingerReader, metaclass=abc.ABCMeta):
                 if sink:
                     sink.clean_up()
 
-        # Build state from BatchSinks
-        batch_sinks = [s for s in self._sinks_active.values() if isinstance(s, BatchSink)]
-
-        for s in batch_sinks:
-            if self.streaming_job:
-                if s.name not in state["target"].get("bookmarks", []):
-                    state["target"] = update_state(state["target"], s.latest_state, self.logger)
-                else:
-                    state["target"]["bookmarks"][s.name] = s.latest_state["bookmarks"][s.name]
-                    state["target"]["summary"][s.name] = s.latest_state["summary"][s.name]
-            else:
-                if s.name not in state.get("bookmarks", []):
-                    state = update_state(state, s.latest_state, self.logger)
-                else:
-                    state["bookmarks"][s.name] = s.latest_state["bookmarks"][s.name]
-                    state["summary"][s.name] = s.latest_state["summary"][s.name]
-
-        self._write_state_message(state)
+        self._write_state_message(copy.deepcopy(self._latest_state))
         self._reset_max_record_age()
 
     @final
@@ -498,12 +492,16 @@ class Target(PluginBase, SingerReader, metaclass=abc.ABCMeta):
         Args:
             sink: Sink to be drained.
         """
-        if not sink or sink.current_size == 0:
+        if not sink:
             return
 
-        draining_status = sink.start_drain()
-        sink.process_batch(draining_status)
-        sink.mark_drained()
+        if sink.current_size:
+            draining_status = sink.start_drain()
+            sink.process_batch(draining_status)
+            sink.mark_drained()
+
+        if isinstance(sink, BatchSink):
+            self._update_sink_state(sink)
 
     def _drain_all(self, sink_list: List[Optional[Sink]], parallelism: int) -> None:
         if parallelism == 1:

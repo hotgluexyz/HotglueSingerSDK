@@ -28,6 +28,10 @@ class FakeTarget:
     def config(self) -> Dict[str, Any]:
         return self._config
 
+    @property
+    def _target_state(self) -> dict:
+        return self._latest_state
+
 
 class CapturingSink(HotglueSink):
     name = "widgets"
@@ -569,6 +573,26 @@ def test_get_previous_state_sanitizes_failures(tmp_path):
     assert target._latest_state == sanitized
     assert "h1" in sink.processed_hashes
     assert "h2" not in sink.processed_hashes
+
+
+def test_loading_previous_state_preserves_current_job_results(tmp_path):
+    state_path = tmp_path / "previous.json"
+    state_path.write_text(json.dumps({
+        "bookmarks": {"widgets": [{"success": True, "id": "old-id"}], "older": [{"success": True, "id": "older-id"}]},
+        "summary": {"widgets": {"success": 1, "fail": 0}},
+    }))
+    target = FakeTarget(state_path=str(state_path))
+    target._latest_state = {
+        "bookmarks": {"widgets": [{"success": True, "id": "current-id"}]},
+        "summary": {"widgets": {"success": 2, "fail": 0}},
+    }
+
+    sink = _make_sink(target, CapturingSink)
+    sink.init_state()
+
+    assert target._latest_state["bookmarks"]["widgets"] == [{"success": True, "id": "current-id"}]
+    assert target._latest_state["bookmarks"]["older"] == [{"success": True, "id": "older-id"}]
+    assert target._latest_state["summary"]["widgets"]["success"] == 2
 
 
 def test_batch_sink_ignores_target_state_fields_with_warning(caplog):

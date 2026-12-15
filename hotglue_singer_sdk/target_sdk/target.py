@@ -202,22 +202,16 @@ class TargetHotglue(Target):
         return None
 
     def _resolve_relation_external_id(self, object_name, ref_external_id):
-        """Resolve via the owning sink's state, target state, then snapshot."""
+        """Resolve one related external id via target state, then snapshot."""
         if ref_external_id:
-            sinks = [*self._sinks_active.values(), *reversed(self._sinks_to_clear)]
-            states = [sink.latest_state for sink in sinks if sink and sink.name == object_name]
-            target_state = self._latest_state or {}
-            states.append(target_state.get("target", target_state))
+            sink_bookmarks = self._target_state.get("bookmarks", {}).get(object_name)
+            cur_record_state = next(
+                (x for x in sink_bookmarks if x.get("externalId") == ref_external_id and x.get("success") is not False),
+                None
+            ) if sink_bookmarks else None
 
-            for state in states:
-                sink_bookmarks = (state or {}).get("bookmarks", {}).get(object_name)
-                cur_record_state = next(
-                    (x for x in sink_bookmarks if x.get("externalId") == ref_external_id and x.get("success") is not False),
-                    None
-                ) if sink_bookmarks else None
-
-                if cur_record_state and cur_record_state.get("id"):
-                    return cur_record_state.get("id")
+            if cur_record_state and cur_record_state.get("id"):
+                return cur_record_state.get("id")
 
         relation_snapshot_name = f"{object_name}_{flow_id}"
         relation_snapshot = self.read_snapshot(relation_snapshot_name)
@@ -497,27 +491,7 @@ class TargetHotglue(Target):
                 self.drain_one(sink)
 
 
-            sink_latest_state = sink.latest_state or {}
-            if self.streaming_job:
-                if not self._latest_state:
-                    # If "self._latest_state" is empty, save the value of "sink.latest_state"
-                    self._latest_state["target"] = sink_latest_state
-                else:
-                    # If "self._latest_state" is not empty, update all its fields with the
-                    # fields from "sink.latest_state" (if they exist)
-                    for key in self._latest_state["target"].keys():
-                        if isinstance(self._latest_state[key], dict):
-                            self._latest_state[key].update(sink_latest_state.get(key) or dict())
-            else:
-                if not self._latest_state:
-                    # If "self._latest_state" is empty, save the value of "sink.latest_state"
-                    self._latest_state = sink_latest_state
-                else:
-                    # If "self._latest_state" is not empty, update all its fields with the
-                    # fields from "sink.latest_state" (if they exist)
-                    for key in self._latest_state.keys():
-                        if isinstance(self._latest_state[key], dict):
-                            self._latest_state[key].update(sink_latest_state.get(key) or dict())
+            self._update_sink_state(sink)
 
     def _graceful_shutdown(self):
         """Perform graceful shutdown with proper cleanup."""

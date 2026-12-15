@@ -34,8 +34,7 @@ def _target(config=None, state=None):
     target = RelationTarget.__new__(RelationTarget)
     target._config = config or {}
     target._latest_state = state or {}
-    target._sinks_active = {}
-    target._sinks_to_clear = []
+    target.streaming_job = False
     target.read_snapshot = lambda object_name: None
     return target
 

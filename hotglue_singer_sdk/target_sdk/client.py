@@ -130,6 +130,7 @@ class HotglueBaseSink(Rest):
             if os.path.exists(previous_state_path):
                 with open(previous_state_path, "r") as f:
                     self.previous_state = json.load(f)
+                self.previous_state = self.previous_state.get("target", self.previous_state)
             else:
                 self.previous_state = {}
 
@@ -151,18 +152,25 @@ class HotglueBaseSink(Rest):
         if self.previous_state is None:
             previous_state = self.get_previous_state()
             if previous_state:
-                self._target._latest_state = previous_state
+                target_state = self._target._target_state
+                for section, value in previous_state.items():
+                    if section in ("bookmarks", "summary"):
+                        entries = target_state.setdefault(section, {})
+                        for stream, entry in value.items():
+                            entries.setdefault(stream, entry)
+                    else:
+                        target_state.setdefault(section, value)
         
         # if previous state exists, add the hashes to the processed_hashes
         if self.previous_state:
             self.processed_hashes.extend([record["hash"] for record in self.previous_state.get("bookmarks", {}).get(self.name, []) if record.get("hash")])
 
         # get the full target state
-        target_state = self._target._latest_state
+        target_state = self._target._target_state
 
         # If there is data for the stream name in target_state use that to initialize the state
         if target_state:
-            if not self._state and target_state.get("bookmarks", {}).get(self.name) and target_state.get("summary", {}).get(self.name):
+            if target_state.get("bookmarks", {}).get(self.name) and target_state.get("summary", {}).get(self.name):
                 self.latest_state = target_state
         # If not init sink state latest_state
         if not self.latest_state:
