@@ -110,3 +110,25 @@ This will output the new access token as JSON:
 ```
 
 **Note:** The `--access-token` flag requires a config file path. It will not work with `--config ENV` or when omitting the config.
+
+## Proxy Request Context
+
+To let Hotglue proxy requests for your tap, add this static method to your tap class. Use placeholders for values that vary by connection:
+
+```python
+@staticmethod
+def get_request_context():
+    return {
+        "base_url": "https://{config.subdomain}.example.com/api/v2",
+        "headers": {"Authorization": "Bearer {auth.access_token}"},
+    }
+```
+
+Check the template and confirm the tap advertises `request-context`:
+
+```bash
+tap-myservice --request-context
+tap-myservice --about --format json
+```
+
+Neither command needs a config file. See the [`get_request_context` docstring](hotglue_singer_sdk/tap_base.py) for the full format, including HTTP Basic auth.
