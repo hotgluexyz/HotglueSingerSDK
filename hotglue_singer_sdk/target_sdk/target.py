@@ -204,7 +204,7 @@ class TargetHotglue(Target):
     def _resolve_relation_external_id(self, object_name, ref_external_id):
         """Resolve one related external id via state bookmarks, then snapshot."""
         if ref_external_id:
-            sink_bookmarks = (self._latest_state or {}).get("bookmarks", {}).get(object_name)
+            sink_bookmarks = self._target_state.get("bookmarks", {}).get(object_name)
             cur_record_state = next(
                 (x for x in sink_bookmarks if x.get("externalId") == ref_external_id),
                 None
