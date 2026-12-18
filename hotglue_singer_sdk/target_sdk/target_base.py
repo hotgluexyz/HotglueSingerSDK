@@ -505,6 +505,15 @@ class Target(PluginBase, SingerReader, metaclass=abc.ABCMeta):
         sink.process_batch(draining_status)
         sink.mark_drained()
 
+        # Publish completed batch results for later same-job relation lookups.
+        if isinstance(sink, BatchSink):
+            latest = sink.latest_state or {}
+            state = self._latest_state["target"] if self.streaming_job else self._latest_state
+            for section in ("bookmarks", "summary"):
+                values = latest.get(section, {})
+                if sink.name in values:
+                    state.setdefault(section, {})[sink.name] = values[sink.name]
+
     def _drain_all(self, sink_list: List[Optional[Sink]], parallelism: int) -> None:
         if parallelism == 1:
             for sink in sink_list:
