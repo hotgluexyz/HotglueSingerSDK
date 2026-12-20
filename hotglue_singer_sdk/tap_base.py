@@ -211,7 +211,40 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
 
         if self.confirm_fetch_access_token_support():
             capabilities.append(PluginCapabilities.ALLOWS_FETCH_ACCESS_TOKEN)
+        if self.get_request_context is not Tap.get_request_context:
+            capabilities.append(TapCapabilities.REQUEST_CONTEXT)
         return capabilities
+
+    @staticmethod
+    def get_request_context() -> dict[str, Any]:
+        """Return a proxy template without reading tenant config or secrets.
+
+        Override this method to opt in. Return a JSON-serializable dict with:
+
+        - ``base_url`` (required): HTTPS base URL template, optionally with a
+          path, e.g. ``https://{config.subdomain}.example.com/api/v2``.
+          Use ``{config.instance_url}`` if the linked config stores the full
+          HTTPS URL. The resolved origin determines where credentials are sent.
+        - ``headers`` (optional): Header names mapped to string values, e.g.
+          ``{"Authorization": "Bearer {auth.access_token}"}`` for OAuth.
+        - ``basic_auth`` (optional): For HTTP Basic auth, return ``username``
+          and ``password`` strings with config placeholders, e.g.
+          ``{"username": "{config.user}", "password": "{config.password}"}``.
+          The caller encodes these values into the Authorization header.
+
+        The caller replaces ``{config.<field>}`` with the linked config value
+        and obtains ``{auth.access_token}`` through ``--access-token``. Leave
+        those placeholders unresolved. The hook must not read credentials or
+        make network calls. The CLI adds ``"context_version": "1"`` to the
+        JSON output; omit it from the returned dict.
+        """
+        raise NotImplementedError
+
+    @classmethod
+    def _print_request_context(cls) -> None:
+        if cls.get_request_context is Tap.get_request_context:
+            raise click.ClickException("This tap does not support --request-context.")
+        click.echo(json.dumps({**cls.get_request_context(), "context_version": "1"}))
 
     @classmethod
     def _get_supported_stream_names(cls) -> List[str]:
@@ -714,6 +747,11 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
             help="Refresh the OAuth access token and update the config file.",
         )
         @click.option(
+            "--request-context",
+            is_flag=True,
+            help="Print the config-free proxy template as JSON.",
+        )
+        @click.option(
             "--get-available-filters",
             help="Get available filters for the tap.",
             is_flag=True,
@@ -737,6 +775,7 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
             catalog: str = None,
             format: str = None,
             access_token: bool = False,
+            request_context: bool = False,
             get_available_filters: bool = False,
             selected_filters: str = None,
         ) -> None:
@@ -753,6 +792,7 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
                 catalog: Use a Singer catalog file with the tap.",
                 state: Use a bookmarks file for incremental replication.
                 access_token: Refresh the OAuth access token and update the config.
+                request_context: Print the config-free proxy template as JSON.
 
             Raises:
                 FileNotFoundError: If the config file does not exist.
@@ -761,17 +801,15 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
                 cls.print_version()
                 return
 
-            if not about:
-                cls.print_version(print_fn=cls.logger.info)
-            else:
+            if about:
                 cls.print_about(format=format)
                 return
 
-            validate_config: bool = True
-            if discover:
-                # Don't abort on validation failures
-                validate_config = False
+            if request_context:
+                cls._print_request_context()
+                return
 
+            cls.print_version(print_fn=cls.logger.info)
             parse_env_config = False
             config_files: List[PurePath] = []
             for config_path in config:
@@ -794,7 +832,7 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
                 state=state,
                 catalog=catalog,
                 parse_env_config=parse_env_config,
-                validate_config=validate_config,
+                validate_config=not discover,
             )
 
             if selected_filters is not None:

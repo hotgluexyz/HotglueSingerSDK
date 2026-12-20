@@ -195,6 +195,9 @@ class TapCapabilities(CapabilitiesEnum):
     #: Accept input catalog, apply metadata and selection rules.
     CATALOG = "catalog"
 
+    #: Export a config-free proxy template with `--request-context`.
+    REQUEST_CONTEXT = "request-context"
+
     #: Incremental refresh by means of state tracking.
     STATE = "state"
 
