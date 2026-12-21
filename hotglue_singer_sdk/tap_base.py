@@ -2,6 +2,7 @@
 
 import abc
 import json
+import os
 import sys
 import threading
 import traceback
@@ -10,7 +11,6 @@ from pathlib import Path, PurePath
 from typing import Any, Callable, Dict, List, Optional, Tuple, Type, Union, Set, cast
 
 import click
-import os
 
 from hotglue_singer_sdk.cli import common_options
 from hotglue_singer_sdk.exceptions import MaxRecordsLimitException
@@ -499,7 +499,12 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
     
     def register_completed_streams(self, state) -> None:
         """Register completed streams from the state."""
-        if os.environ.get("RESUME_FROM_INCREMENTAL_STATE", "false") != "true" or not state or not state.endswith("incremental_state.json"):
+        # The executor enables recovery with RESUME_FROM_INCREMENTAL_STATE and recovery_incremental_state.json, whose contents are the state from target-parquet's checkpoint.
+        if (
+            os.environ.get("RESUME_FROM_INCREMENTAL_STATE", "false") != "true"
+            or not state
+            or os.path.basename(state) != "recovery_incremental_state.json"
+        ):
             return
         # read raw state from file
         state_dict: dict = {}
@@ -509,8 +514,16 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
             state_dict = read_json_file(state)
         
         for stream_name, stream_state in state_dict.get("bookmarks", {}).items():
-            if "starting_replication_value" not in stream_state:
-                self.completed_streams.append(stream_name)
+            # target-parquet uses the same marker to decide whether a stream belongs in checkpoint completed_streams.
+            if "starting_replication_value" in stream_state:
+                continue
+            partitions = stream_state.get("partitions")
+            if isinstance(partitions, list) and any(
+                isinstance(part, dict) and "starting_replication_value" in part
+                for part in partitions
+            ):
+                continue
+            self.completed_streams.append(stream_name)
 
     def run_sync(self, catalog: Any = None, state: Any = None) -> None:
         """Run the tap's sync operation.

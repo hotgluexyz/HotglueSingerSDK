@@ -664,6 +664,9 @@ class Stream(metaclass=abc.ABCMeta):
             ),
             schema_name=None,
         )
+        if self.parent_stream_type is not None:
+            # The executor reads this as "parent-stream" from catalog-selected.json during sync recovery.
+            self._metadata.root.parent_stream = self.parent_stream_type.name
 
         # If there's no input catalog, select all streams
         if self._tap_input_catalog is None:
@@ -1347,22 +1350,12 @@ class Stream(metaclass=abc.ABCMeta):
         return names
 
     def should_recovery_sync(self) -> bool:
-        """Determine if a recovery sync should be performed for this stream.
-
-        Skip only when this stream, and all ancestor parent
-        streams completed on the previous run. Ancestors are included because
-        an unfinished parent (or grandparent) can introduce new child contexts.
-
-        Not checking descendants or siblings because any unfinished child or sibling 
-        means the ancestor stream is unfinished.
-        """
-        check_streams = (
-            [self.name]
-            + self._ancestor_stream_names()
+        """Return False when this stream and all ancestor streams completed."""
+        # Ancestors must be completed too, matching the executor rule that keeps files only when the whole family finished.
+        check_streams = [self.name, *self._ancestor_stream_names()]
+        return not all(
+            stream in self._tap.completed_streams for stream in check_streams
         )
-        if all(stream in self._tap.completed_streams for stream in check_streams):
-            return False
-        return True
 
     # Public methods ("final", not recommended to be overridden)
 
@@ -1387,10 +1380,13 @@ class Stream(metaclass=abc.ABCMeta):
 
         # Send a SCHEMA message to the downstream target:
         if self.selected:
-            if os.environ.get("RESUME_FROM_INCREMENTAL_STATE", "false") == "true":
-                if not self.should_recovery_sync():
-                    self.logger.info(f"Stream '{self.name}' was already synced on previous run, skipping sync.")
-                    return
+            # The executor sets RESUME_FROM_INCREMENTAL_STATE=true when it passes recovery_incremental_state.json.
+            if (
+                os.environ.get("RESUME_FROM_INCREMENTAL_STATE", "false") == "true"
+                and not self.should_recovery_sync()
+            ):
+                self.logger.info(f"Stream '{self.name}' was already synced on previous run, skipping sync.")
+                return
             self._write_schema_message()
         # Sync the records themselves:
         self._sync_records(context)

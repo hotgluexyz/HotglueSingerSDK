@@ -116,6 +116,20 @@ def test_parent_context_fields_in_child(tap: MyTap):
     assert all("pid" in msg["record"] for msg in child_record_messages)
 
 
+def test_discover_catalog_includes_parent_stream(tap: MyTap):
+    catalog = tap.catalog_dict
+    streams = {entry["tap_stream_id"]: entry for entry in catalog["streams"]}
+
+    def root_metadata(entry: dict) -> dict:
+        for item in entry["metadata"]:
+            if item["breadcrumb"] == []:
+                return item["metadata"]
+        raise AssertionError("missing stream metadata")
+
+    assert "parent-stream" not in root_metadata(streams["parent"])
+    assert root_metadata(streams["child"])["parent-stream"] == "parent"
+
+
 def test_child_deselected_parent(tap_with_deselected_parent: MyTap):
     """Test tap output with parent stream deselected."""
     parent_stream = tap_with_deselected_parent.streams["parent"]
