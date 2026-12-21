@@ -2,6 +2,7 @@
 
 import abc
 import json
+import os
 import sys
 import threading
 import traceback
@@ -102,6 +103,8 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
             self.register_streams_from_catalog(catalog)
         if state is not None:
             self.register_state_from_file(state)
+
+        self.completed_streams = []
 
     def register_streams_from_catalog(self, catalog):
         if isinstance(catalog, Catalog):
@@ -577,6 +580,34 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
         """Prepare stream state and replication methods before a tap run."""
         self._reset_state_progress_markers()
         self._set_compatible_replication_methods()
+    
+    def register_completed_streams(self, state) -> None:
+        """Register completed streams from the state."""
+        # The executor enables recovery with RESUME_FROM_INCREMENTAL_STATE and recovery_incremental_state.json, whose contents are the state from target-parquet's checkpoint.
+        if (
+            os.environ.get("RESUME_FROM_INCREMENTAL_STATE", "false") != "true"
+            or not state
+            or os.path.basename(state) != "recovery_incremental_state.json"
+        ):
+            return
+        # read raw state from file
+        state_dict: dict = {}
+        if isinstance(state, dict):
+            state_dict = state
+        elif state:
+            state_dict = read_json_file(state)
+        
+        for stream_name, stream_state in state_dict.get("bookmarks", {}).items():
+            # target-parquet uses the same marker to decide whether a stream belongs in checkpoint completed_streams.
+            if "starting_replication_value" in stream_state:
+                continue
+            partitions = stream_state.get("partitions")
+            if isinstance(partitions, list) and any(
+                isinstance(part, dict) and "starting_replication_value" in part
+                for part in partitions
+            ):
+                continue
+            self.completed_streams.append(stream_name)
 
     def run_sync(self, catalog: Any = None, state: Any = None) -> None:
         """Run the tap's sync operation.
@@ -586,6 +617,7 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
         """
         self.register_streams_from_catalog(catalog)
         self.register_state_from_file(state)
+        self.register_completed_streams(state)
         self._emit_estimated_record_totals_snapshot()
         self.sync_all()
 
