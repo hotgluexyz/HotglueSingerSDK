@@ -16,6 +16,13 @@ from singer.schema import Schema
 
 from hotglue_singer_sdk.authenticators import APIAuthenticatorBase, SimpleAuthenticator
 from hotglue_singer_sdk.exceptions import FatalAPIError, RetriableAPIError
+from hotglue_singer_sdk.helpers._html import (
+    HTMLSanitizingSession,
+    clean_response_text,
+    cloudflare_error_message,
+    looks_like_html,
+    sanitize_html_response,
+)
 from hotglue_singer_sdk.helpers._network import giveup_oserror_not_transient_network
 from hotglue_singer_sdk.helpers.jsonpath import extract_jsonpath
 from hotglue_singer_sdk.plugin_base import PluginBase as TapBaseClass
@@ -76,7 +83,7 @@ class RESTStream(Stream, Generic[_TToken], metaclass=abc.ABCMeta):
         if path:
             self.path = path
         self._http_headers: dict = {}
-        self._requests_session = requests.Session()
+        self._requests_session = HTMLSanitizingSession()
         self._sync_costs_lock = threading.Lock()
         if self.parallelization_limit > 1:
             pool_size = self.parallelization_limit + 10
@@ -138,7 +145,7 @@ class RESTStream(Stream, Generic[_TToken], metaclass=abc.ABCMeta):
             https://requests.readthedocs.io/en/latest/api/#request-sessions
         """
         if not self._requests_session:
-            self._requests_session = requests.Session()
+            self._requests_session = HTMLSanitizingSession()
         return self._requests_session
 
     def validate_response(self, response: requests.Response) -> None:
@@ -172,6 +179,16 @@ class RESTStream(Stream, Generic[_TToken], metaclass=abc.ABCMeta):
         .. _requests.Response:
             https://requests.readthedocs.io/en/latest/api/#requests.Response
         """
+        cloudflare_msg = cloudflare_error_message(response)
+        if cloudflare_msg:
+            if (
+                response.status_code < 400
+                or response.status_code in self.extra_retry_statuses
+                or 500 <= response.status_code < 600
+            ):
+                raise RetriableAPIError(cloudflare_msg, response)
+            raise FatalAPIError(cloudflare_msg)
+
         if (
             response.status_code in self.extra_retry_statuses
             or 500 <= response.status_code < 600
@@ -199,10 +216,19 @@ class RESTStream(Stream, Generic[_TToken], metaclass=abc.ABCMeta):
         else:
             error_type = "Server"
 
-        return (
+        message = (
             f"{response.status_code} {error_type} Error: "
             f"{response.reason} for path: {full_path}"
         )
+        try:
+            body = getattr(response, "_hg_original_text", None) or response.text
+        except Exception:
+            return message
+        if looks_like_html(body):
+            cleaned = clean_response_text(body)
+            if cleaned:
+                return f"{message} | {cleaned}"
+        return message
 
     def request_decorator(self, func: Callable) -> Callable:
         """Instantiate a decorator for handling request failures.
@@ -242,6 +268,7 @@ class RESTStream(Stream, Generic[_TToken], metaclass=abc.ABCMeta):
             TODO
         """
         response = self.requests_session.send(prepared_request, timeout=self.timeout)
+        sanitize_html_response(response)
         if self._LOG_REQUEST_METRICS:
             extra_tags = {}
             if self._LOG_REQUEST_METRIC_URLS:

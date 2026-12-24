@@ -11,6 +11,12 @@ import requests
 import json
 
 from hotglue_singer_sdk.exceptions import FatalAPIError, RetriableAPIError
+from hotglue_singer_sdk.helpers._html import (
+    clean_response_text,
+    cloudflare_error_message,
+    looks_like_html,
+    sanitize_html_response,
+)
 from hotglue_singer_sdk.helpers._network import giveup_oserror_not_transient_network
 from hotglue_singer_sdk.target_sdk.auth import Authenticator
 from hotglue_singer_sdk.target_sdk.common import HGJSONEncoder
@@ -110,6 +116,7 @@ class Rest:
             verify=verify,
             timeout=self.timeout
         )
+        sanitize_html_response(response)
         self.validate_response(response)
         return response
 
@@ -122,12 +129,27 @@ class Rest:
 
     def validate_response(self, response: requests.Response) -> None:
         """Validate HTTP response."""
+        cloudflare_msg = cloudflare_error_message(response)
+        if cloudflare_msg:
+            if (
+                response.status_code < 400
+                or response.status_code in [429]
+                or 500 <= response.status_code < 600
+            ):
+                raise RetriableAPIError(cloudflare_msg, response)
+            raise FatalAPIError(cloudflare_msg)
+
         if response.status_code in [429] or 500 <= response.status_code < 600:
             msg = self.response_error_message(response)
             raise RetriableAPIError(msg, response)
         elif 400 <= response.status_code < 500:
             try:
                 msg = response.text
+                if looks_like_html(msg):
+                    msg = (
+                        clean_response_text(msg)
+                        or self.response_error_message(response)
+                    )
             except:
                 msg = self.response_error_message(response)
             raise FatalAPIError(msg)
@@ -139,10 +161,19 @@ class Rest:
         else:
             error_type = "Server"
 
-        return (
+        message = (
             f"{response.status_code} {error_type} Error: "
             f"{response.reason} for url: {urlunsplit(urlsplit(response.url)._replace(query='', fragment=''))}"
         )
+        try:
+            body = getattr(response, "_hg_original_text", None) or response.text
+        except Exception:
+            return message
+        if looks_like_html(body):
+            cleaned = clean_response_text(body)
+            if cleaned:
+                return f"{message} | {cleaned}"
+        return message
 
     @staticmethod
     def clean_dict_items(dict):
