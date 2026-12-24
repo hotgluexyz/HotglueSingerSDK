@@ -62,6 +62,7 @@ def test_looks_like_html_detects_markup():
 def test_looks_like_html_rejects_plain_text_and_json():
     assert not looks_like_html("Internal Server Error")
     assert not looks_like_html('{"error": "nope"}')
+    assert not looks_like_html('{"error":"Invalid <div> tag", "code":42}')
     assert not looks_like_html("")
     assert not looks_like_html(None)
 
@@ -78,6 +79,8 @@ def test_extract_text_from_html_skips_script_and_style():
 def test_clean_response_text_leaves_non_html_unchanged():
     body = '{"error":"invalid_grant"}'
     assert clean_response_text(body) == body
+    html_in_json = '{"error":"Invalid <div> tag", "code":42}'
+    assert clean_response_text(html_in_json) == html_in_json
 
 
 def test_clean_response_text_truncates_long_html():

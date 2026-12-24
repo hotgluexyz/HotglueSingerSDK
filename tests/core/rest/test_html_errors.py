@@ -132,6 +132,16 @@ def test_target_json_4xx_keeps_raw_body():
         rest.validate_response(response)
 
 
+def test_target_json_4xx_with_html_tags_keeps_raw_body():
+    rest = Rest()
+    body = '{"error":"Invalid <div> tag", "code":42}'
+    response = _make_response(400, body, reason="Bad Request")
+    response.headers["Content-Type"] = "application/json"
+    with pytest.raises(FatalAPIError) as excinfo:
+        rest.validate_response(response)
+    assert str(excinfo.value) == body
+
+
 def test_target_cloudflare_403_is_fatal_with_clean_message():
     rest = Rest()
     response = _make_response(403, CLOUDFLARE_HTML, reason="Forbidden")

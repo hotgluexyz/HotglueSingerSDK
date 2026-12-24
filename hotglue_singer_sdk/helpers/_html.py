@@ -54,7 +54,10 @@ def looks_like_html(text: str | None) -> bool:
     """Return True when ``text`` appears to contain HTML markup."""
     if not text:
         return False
-    return bool(_HTML_SIGNATURE.search(text))
+    stripped = text.lstrip()
+    if not stripped or stripped[0] in "{[":
+        return False
+    return bool(_HTML_SIGNATURE.search(stripped))
 
 
 def extract_text_from_html(content: str) -> str:
