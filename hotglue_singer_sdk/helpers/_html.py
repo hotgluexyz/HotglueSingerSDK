@@ -104,7 +104,12 @@ def is_cloudflare_response_text(text: str | None) -> bool:
     """Return True when ``text`` looks like a Cloudflare block or challenge page."""
     if not text:
         return False
-    lowered = text.lower()
+    stripped = text.lstrip()
+    if not stripped or stripped[0] in "{[":
+        return False
+    if not looks_like_html(stripped):
+        return False
+    lowered = stripped.lower()
     if any(marker in lowered for marker in _CLOUDFLARE_MARKERS):
         return True
     return "just a moment..." in lowered and (
@@ -144,14 +149,31 @@ def cloudflare_error_message(response) -> str | None:
 
 
 def sanitize_html_response(response: requests.Response) -> requests.Response:
-    """Replace an HTML response body with cleaned text.
+    """Replace an HTML error body with cleaned text.
 
-    JSON and plain-text bodies are left unchanged. The original HTML is kept on
-    ``response._hg_original_text`` so Cloudflare detection still works after the
-    body is cleaned. Taps and targets that read ``response.text`` in their own
-    ``validate_response`` overrides then log the cleaned body automatically.
+    Successful responses, streamed bodies, JSON, and plain text are left
+    unchanged. The original HTML is kept on ``response._hg_original_text`` so
+    Cloudflare detection still works after the body is cleaned. Taps and targets
+    that read ``response.text`` in their own ``validate_response`` overrides then
+    log the cleaned error body automatically.
     """
     if getattr(response, "_hg_original_text", None):
+        return response
+
+    # stream=True leaves the body unread; do not consume it here.
+    if getattr(response, "_content", True) is False:
+        return response
+
+    status_code = getattr(response, "status_code", 0) or 0
+    if status_code < 400:
+        return response
+
+    content_type = ""
+    try:
+        content_type = (response.headers.get("Content-Type") or "").lower()
+    except Exception:
+        content_type = ""
+    if content_type and "html" not in content_type and "json" in content_type:
         return response
 
     try:
@@ -163,11 +185,6 @@ def sanitize_html_response(response: requests.Response) -> requests.Response:
     if not stripped or stripped[0] in "{[":
         return response
 
-    content_type = ""
-    try:
-        content_type = (response.headers.get("Content-Type") or "").lower()
-    except Exception:
-        content_type = ""
     if "html" not in content_type and not looks_like_html(stripped):
         return response
 
@@ -179,7 +196,7 @@ def sanitize_html_response(response: requests.Response) -> requests.Response:
 
 
 class HTMLSanitizingSession(requests.Session):
-    """Requests session that cleans HTML bodies before taps read ``response.text``."""
+    """Requests session that cleans HTML error bodies before taps read them."""
 
     def send(self, request, **kwargs):  # type: ignore[no-untyped-def]
         """Send the request and clean HTML error bodies on the response."""
@@ -192,7 +209,7 @@ _SESSION_SEND_PATCHED = False
 
 
 def install_html_response_sanitizer() -> None:
-    """Clean HTML bodies for every ``requests.Session``, including tap-owned sessions."""
+    """Clean HTML error bodies for every ``requests.Session``."""
     global _SESSION_SEND_PATCHED
     if _SESSION_SEND_PATCHED:
         return

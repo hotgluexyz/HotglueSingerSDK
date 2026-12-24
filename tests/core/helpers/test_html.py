@@ -1,6 +1,9 @@
 """Tests for HTML cleaning and Cloudflare detection helpers."""
 
+import io
+
 import requests
+from urllib3.response import HTTPResponse
 
 from hotglue_singer_sdk.helpers._html import (
     clean_response_text,
@@ -89,6 +92,7 @@ def test_detects_cloudflare_block_and_challenge_pages():
     assert is_cloudflare_response_text(CHALLENGE_HTML)
     assert not is_cloudflare_response_text("<html><body>Bad Request</body></html>")
     assert not is_cloudflare_response_text('{"error":"forbidden"}')
+    assert not is_cloudflare_response_text('{"notes":"Cloudflare Ray ID: 123"}')
 
 
 def test_cloudflare_error_message_is_clean():
@@ -122,6 +126,32 @@ def test_sanitize_html_response_leaves_json_unchanged():
     assert response.text == body
 
 
+def test_sanitize_html_response_leaves_success_html_unchanged():
+    body = '<html><body><a href="/next">Next</a></body></html>'
+    response = _make_response(status_code=200, body=body, reason="OK")
+    response.headers["Content-Type"] = "text/html"
+    sanitize_html_response(response)
+    assert response.text == body
+    assert not hasattr(response, "_hg_original_text")
+
+
+def test_sanitize_html_response_does_not_truncate_success_html():
+    body = "<html><body>" + ("record " * 500) + "</body></html>"
+    response = _make_response(status_code=200, body=body, reason="OK")
+    response.headers["Content-Type"] = "text/html"
+    sanitize_html_response(response)
+    assert response.text == body
+    assert "[truncated]" not in response.text
+
+
+def test_sanitize_html_response_leaves_streamed_body_unread():
+    response = _make_response(status_code=200, body="id,name\n1,a\n", reason="OK")
+    response.headers["Content-Type"] = "text/csv"
+    response._content = False
+    sanitize_html_response(response)
+    assert response._content is False
+
+
 def test_plain_requests_session_sanitizes_html():
     def fake_adapter_send(request, **kwargs):
         response = requests.Response()
@@ -141,3 +171,46 @@ def test_plain_requests_session_sanitizes_html():
     assert "<html" not in response.text
     assert "<!DOCTYPE html>" not in response.text
     assert "Sorry, you have been blocked" in response.text
+
+
+def test_plain_requests_session_leaves_success_html_unchanged():
+    body = '<html><body><a href="/next">Next</a></body></html>'
+
+    def fake_adapter_send(request, **kwargs):
+        response = requests.Response()
+        response.status_code = 200
+        response.reason = "OK"
+        response._content = body.encode()
+        response.headers["Content-Type"] = "text/html"
+        response.url = request.url
+        response.request = request
+        return response
+
+    session = requests.Session()
+    session.get_adapter("https://").send = fake_adapter_send
+    response = session.get("https://example.com/page")
+    assert response.text == body
+
+
+def test_plain_requests_session_does_not_consume_stream():
+    payload = b"id,name\n1,a\n"
+
+    def fake_adapter_send(request, **kwargs):
+        response = requests.Response()
+        response.status_code = 200
+        response.reason = "OK"
+        response.raw = HTTPResponse(
+            body=io.BytesIO(payload),
+            preload_content=False,
+        )
+        response._content = False
+        response.headers["Content-Type"] = "text/csv"
+        response.url = request.url
+        response.request = request
+        return response
+
+    session = requests.Session()
+    session.get_adapter("https://").send = fake_adapter_send
+    response = session.get("https://example.com/export.csv", stream=True)
+    assert response._content is False
+    assert response.raw.read() == payload

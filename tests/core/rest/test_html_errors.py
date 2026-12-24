@@ -81,6 +81,18 @@ def test_tap_html_error_on_request_path_appends_cleaned_text(rest_tap, requests_
     assert "color:red" not in message
 
 
+def test_tap_json_success_with_cloudflare_text_is_not_retried(rest_tap, requests_mock):
+    stream = rest_tap.streams["some_stream"]
+    requests_mock.get(
+        "https://example.com/dummy",
+        status_code=200,
+        json=[{"notes": "Cloudflare Ray ID: 123"}],
+        headers={"Content-Type": "application/json"},
+    )
+    records = list(stream.request_records(None))
+    assert records == [{"notes": "Cloudflare Ray ID: 123"}]
+
+
 def test_tap_json_error_message_is_unchanged(rest_tap):
     stream = rest_tap.streams["some_stream"]
     response = _make_response(400, '{"error":"nope"}', reason="Bad request")
@@ -100,6 +112,16 @@ def test_target_html_4xx_uses_cleaned_text():
     assert "Bad Request" in message
     assert "Please try again later." in message
     assert "<html" not in message
+
+
+def test_target_json_success_with_cloudflare_text_is_accepted():
+    rest = Rest()
+    response = _make_response(
+        200,
+        '{"notes":"Cloudflare Ray ID: 123"}',
+        reason="OK",
+    )
+    rest.validate_response(response)
 
 
 def test_target_json_4xx_keeps_raw_body():
