@@ -4,6 +4,7 @@ import pytest
 import requests
 
 from hotglue_singer_sdk.exceptions import FatalAPIError, RetriableAPIError
+from hotglue_singer_sdk.helpers._html import sanitize_html_response
 from hotglue_singer_sdk.target_sdk.rest import Rest
 
 
@@ -112,6 +113,24 @@ def test_target_html_4xx_uses_cleaned_text():
     assert "Bad Request" in message
     assert "Please try again later." in message
     assert "<html" not in message
+
+
+def test_target_sanitized_html_4xx_falls_back_when_cleaned_text_is_empty():
+    rest = Rest()
+    response = _make_response(
+        400,
+        "<html><head><style>body{color:red}</style><script>x()</script></head><body></body></html>",
+        reason="Bad Request",
+    )
+    response.headers["Content-Type"] = "text/html"
+    sanitize_html_response(response)
+    assert response.text == ""
+    with pytest.raises(FatalAPIError) as excinfo:
+        rest.validate_response(response)
+    assert str(excinfo.value)
+    assert "400 Client Error: Bad Request for url: https://example.com/dummy" in str(
+        excinfo.value
+    )
 
 
 def test_target_json_success_with_cloudflare_text_is_accepted():

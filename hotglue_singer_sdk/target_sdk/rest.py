@@ -144,7 +144,7 @@ class Rest:
             raise RetriableAPIError(msg, response)
         elif 400 <= response.status_code < 500:
             try:
-                msg = response.text
+                msg = getattr(response, "_hg_original_text", None) or response.text
                 if looks_like_html(msg):
                     msg = (
                         clean_response_text(msg)
