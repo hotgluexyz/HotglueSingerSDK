@@ -198,6 +198,7 @@ class Tap(PluginBase, metaclass=abc.ABCMeta):
             TapCapabilities.CATALOG,
             TapCapabilities.STATE,
             TapCapabilities.DISCOVER,
+            TapCapabilities.SYNC_RECOVERY,
             PluginCapabilities.ABOUT,
             PluginCapabilities.STREAM_MAPS,
             PluginCapabilities.FLATTENING,

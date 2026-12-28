@@ -207,6 +207,7 @@ class RecoveryChild(Stream):
 
 class RecoveryTap(Tap):
     name = "recovery-tap"
+    config_jsonschema = {"type": "object", "properties": {}}
 
     def discover_streams(self):
         return [
@@ -214,6 +215,11 @@ class RecoveryTap(Tap):
             RecoveryParent(self),
             RecoveryChild(self),
         ]
+
+
+def test_about_lists_sync_recovery_capability(capsys):
+    RecoveryTap.print_about(format="json")
+    assert "sync-recovery" in json.loads(capsys.readouterr().out)["capabilities"]
 
 
 def test_should_recovery_sync_walks_ancestor_chain():
