@@ -292,7 +292,9 @@ class PluginBase(metaclass=abc.ABCMeta):
             print_fn: A function to use to display the plugin version.
                 Defaults to :function:`print`.
         """
-        print_fn(f"{cls.name} v{cls.plugin_version}, Meltano SDK v{cls.sdk_version}")
+        print_fn(
+            f"{cls.name} v{cls.plugin_version}, Hotglue Singer SDK v{cls.sdk_version}"
+        )
 
     @classmethod
     def confirm_fetch_access_token_support(cls: Type["PluginBase"]) -> bool:
@@ -391,7 +393,8 @@ class PluginBase(metaclass=abc.ABCMeta):
             md_list.append(
                 f"# `{info['name']}`\n\n"
                 f"{info['description']}\n\n"
-                f"Built with the [Meltano SDK](https://sdk.meltano.com) for "
+                "Built with the [Hotglue Singer SDK]"
+                "(https://github.com/hotgluexyz/HotglueSingerSDK) for "
                 "Singer Taps and Targets.\n\n"
             )
             for key, value in info.items():
