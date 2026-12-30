@@ -93,6 +93,8 @@ class StreamMetadata(Metadata):
     forced_replication_method: Optional[str] = None
     valid_replication_keys: Optional[List[str]] = None
     schema_name: Optional[str] = None
+    # Serialized as "parent-stream", which the executor reads to group parent and child streams.
+    parent_stream: Optional[str] = None
 
 
 class MetadataMapping(Dict[Breadcrumb, Union[Metadata, StreamMetadata]]):

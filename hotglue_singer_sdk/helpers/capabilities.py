@@ -208,6 +208,9 @@ class TapCapabilities(CapabilitiesEnum):
     #: feature in `MeltanoHub <https://hub.meltano.com/singer/docs#log-based>`_.
     LOG_BASED = "log-based"
 
+    #: Skip streams that already completed when resuming an interrupted sync.
+    SYNC_RECOVERY = "sync-recovery"
+
     #: Deprecated. Please use :attr:`~TapCapabilities.CATALOG` instead.
     PROPERTIES = "properties", "Please use CATALOG instead."
 
